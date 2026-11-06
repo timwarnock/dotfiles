@@ -56,10 +56,21 @@ you to handle directly is the user's call, not yours.
 
 1. **Author the task** as a scratch file in `/tmp` **First line is a
    one-line summary** (it is what the worker's state shows); the rest is the spec — *what*
-   and *why*; the *how* is the worker's. **Delegating clears the worker's context** —
+   and *why*; the *how* is the worker's. **State the added-line budget in the task's opening
+   lines**, worked out with the user. A PR must stay readable by a human: target under +500
+   added, over +500 needs the user's explicit approval, +1000 is the ceiling. Deletions are
+   unlimited — `+300 -12000` is fine. Wanting more than +500 means scope creep; take it back
+   to the user and split it into chained PRs. **Delegating clears the worker's context** —
    `delegate-task.sh` re-instantiates the worker with `/clear` then `/team <Name>`, so it
    remembers nothing from any prior task or conversation. Write every task fully
-   self-contained; never assume the worker retains earlier context.
+   self-contained; never assume the worker retains earlier context. Self-contained means the
+   task states its own intent and scope — not that it transcribes every document it depends
+   on. **Where a plan or design document already holds the exact context this task needs,
+   give its absolute path and say what to read there. Never summarize it into the task
+   file.** A summary is a copy of a copy: lossy, it drifts from its source, and once it sits
+   in `/tmp` nobody can correct it. Use a full absolute path, not a relative one and not
+   `~` — the worker may be running in a different worktree, where a relative path resolves
+   somewhere else or not at all.
 2. **For production code, also author a check** — a second `/tmp` scratch `/bin/sh` script
    whose exit status says the task got done (exit 0 = done). A few lines: the new file
    exists, the expected symbol appears, a `*_test.go` mentions the new behavior, the build
@@ -80,6 +91,12 @@ you to handle directly is the user's call, not yours.
    ```
    Route to an idle worker; fit is a tiebreak, never a fence. No one is idle? Ask the user
    how to proceed — don't stall, and don't write the production code yourself.
+
+   A busy worker is not always busy on something you sent. `worker-states.sh` says who
+   started each task: *delegated by the manager*, or *started by the user* — a one-off the
+   user asked that worker for directly, which you never saw. Treat that worker as busy.
+   Cancelling it would end work the user is supervising and clear that pane, so ask the user
+   first.
 4. **Delegate** to that worker:
    ```sh
    sh ~/.claude/skills/team/scripts/manager/delegate-task.sh [-m sonnet|opus|fable] [-w <worktree>] <Worker> /tmp/<task> [/tmp/<check>]
@@ -108,7 +125,11 @@ you to handle directly is the user's call, not yours.
 
 ## Read a result
 
-When a worker finishes it pokes you one line — `[ <Worker> ] <STATUS> — <summary>`. The
+When a worker finishes it pokes you one line — `[ <Worker> ] <STATUS> — <summary>`. When
+the line says `(started by the user)` it is a one-off the user asked that worker for
+directly; you never delegated it, so there is nothing of yours to reconcile — read it as
+news about what that worker did, and take it to the user if it touches work you are
+coordinating. The
 `STATUS` is computed by the worker's `finish-task.sh`, which also archives the slot in the
 same step — so reading the result is **informational**: it gates nothing, and the slot is
 already archived, so there is nothing for you to clean up. Trust the `STATUS`. Pull the
@@ -173,9 +194,10 @@ its question, take what you learned into a fresh, gatekept task on a normal bran
 the real thing there.
 
 The worker commits locally on that branch. Once a task's work is good you take it the rest of
-the way: push the branch and open or update the PR with `gh`, if there's open questions and
-you are not sure everything is finalized, then push the PR and mark the PR in draft mode and 
-inform the user why you put it in draft (what open questions exist).
+the way. Before pushing, report the real count (`git diff --shortstat origin/main...HEAD`)
+and hold it against the budget; over +500 without the user's approval, stop and ask. Then
+push the branch and open or update the PR with `gh`. Draft is the user's call: mark a PR
+draft only when the user says to.
 A PR will need human reviewers (other than the user) to approve, once approved the user will merge.
 After the PR merges, retire the
 worktree with `worktree-cleanup.sh` (see `references/tasks/worktree.md`), which also runs
@@ -206,11 +228,10 @@ procedure and follow it:
 
 - **Split parallel code work along clean file boundaries** — the team shares one worktree,
   so give each concurrent task its own files.
-- **Notes** (`thoughts/notes-*.md`) are your forward-looking working memory — the backlog,
-  decisions, open questions — normal Read/Write. Done work lives in the ledger
-  (`list-tasks.sh`), the record of outcomes.
+- **Notes** (`thoughts/notes-*.md`) hold only: the in-flight list, and any invariants and
+  rules for this project.
 - **`notes-*.md` is manager-only.** Workers never read or write it and must not even know it
   exists. Never put "update notes-*.md" in a task. When a worker reports, **you** update the
   notes. If a worker needs durable context, give it a self-contained task (or point it at a
-  `plan-*.md`), never the notes.
+  `plan-*.md` by absolute path), never the notes.
 - Ask the user **one question at a time**. Confirm alignment before delegating.

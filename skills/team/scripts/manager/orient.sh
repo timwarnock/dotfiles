@@ -18,7 +18,10 @@
 #
 # ACTIVE work (fresh vs recovery): a worker slot holding a task (state/slots/<name>/task)
 # means coordination was interrupted by a context refresh -> RECOVERY. No in-flight slot
-# -> fresh. Archived results are history (list-tasks.sh), not recovery.
+# -> fresh. Archived results are history (list-tasks.sh), not recovery. Each in-flight row
+# names who started that task: the manager (a delegation) or the user (a one-off the user
+# asked that worker for directly, via start-task.sh) — a task the user started is not a
+# sign of interrupted coordination, so the two must not be confused.
 #
 # Data emitted for the manager to render: in Explore mode the sprint rows
 # (jira-sprint-tickets.sh) and worktree rows (get-worktrees.sh), both tab-separated
@@ -60,7 +63,12 @@ if [ -d "$state/slots" ]; then
         [ -d "$d" ] || continue                 # no-match glob guard (no nullglob in sh)
         [ -f "$d/task" ] || continue
         name=${d%/}; name=${name##*/}
-        row=$(printf '%s\t%s' "$name" "$(head -n 1 "$d/task")")
+        if [ -s "$d/origin" ]; then
+            started="started by the user"
+        else
+            started="started by you, delegated"
+        fi
+        row=$(printf '%s\t%s\t%s' "$name" "$started" "$(head -n 1 "$d/task")")
         inflight=${inflight:+$inflight$nl}$row
     done
 fi
@@ -80,8 +88,11 @@ if [ -n "$inflight" ]; then
     printf '\n## RECOVERY — work is in flight\n'
     printf 'A worker slot still holds a task, so coordination was interrupted — your\n'
     printf 'context was very likely refreshed mid-task and you are NOT aligned with the\n'
-    printf 'user on where things stand. Realign with the user before doing anything else.\n\n'
-    printf 'In flight (worker<tab>task summary):\n'
+    printf 'user on where things stand. Realign with the user before doing anything else.\n'
+    printf 'A row saying "started by the user" is a one-off the user asked that worker for\n'
+    printf 'directly, not something you delegated — that worker is busy, and the user (not\n'
+    printf 'you) is supervising it.\n\n'
+    printf 'In flight (worker<tab>who started it<tab>task summary):\n'
     printf '%s\n' "$inflight"
 fi
 

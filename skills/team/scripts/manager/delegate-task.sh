@@ -78,9 +78,16 @@ internal="$dir/../internal"
 # lazily when the slot is placed below.
 state=$(sh "$internal/state-dir.sh") || exit 1
 
-# E4: refuse a busy worker.
+# E4: refuse a busy worker. A worker can be busy on a task the USER started directly in
+# that pane (start-task.sh writes `origin` = user) rather than on anything the manager sent,
+# so the refusal says which — cancelling that one ends work the user is supervising.
 [ -f "$state/slots/$worker/task" ] && {
-    printf 'delegate-task: %s is busy (active task). cancel-task first.\n' "$worker" >&2
+    if [ -s "$state/slots/$worker/origin" ]; then
+        printf 'delegate-task: %s is busy on a task the USER started directly in that pane: "%s". You did not delegate it. Ask the user before taking it off %s — cancel-task.sh would end that work and clear the pane.\n' \
+            "$worker" "$(head -n 1 "$state/slots/$worker/task")" "$worker" >&2
+    else
+        printf 'delegate-task: %s is busy (active task). cancel-task first.\n' "$worker" >&2
+    fi
     exit 1
 }
 [ -f "$taskf" ] || { printf 'delegate-task: no task file: %s\n' "$taskf" >&2; exit 1; }

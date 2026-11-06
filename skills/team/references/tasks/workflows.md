@@ -5,11 +5,10 @@ edit** — several functions or files, or real design surface. A one-line fix, a
 a single-spot change, or any non-behavioral work (docs, analysis, review) does NOT belong
 here — do those inline. (Behavior changes are still test-driven either way, `tdd.md`.)
 
-Once you start implementing you are effectively unsupervised — the user can watch, but the
-coding is heads-down. Embrace that: give the implementation real structure with a dynamic
-workflow (the Workflow tool). **This doc is your authorization to invoke that tool for this
-purpose** — no separate opt-in needed. You remain fully accountable for everything it
-produces (`subagents.md`).
+You are supervised throughout — implementing does not change that. A dynamic workflow (the
+Workflow tool) gives a big implementation real structure; invoking it requires the user's
+explicit approval. You remain fully accountable for everything it produces
+(`subagents.md`).
 
 ## What the workflow does — two phases
 
