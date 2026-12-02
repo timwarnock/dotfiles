@@ -1,9 +1,9 @@
 #!/bin/sh
 # tmux-send.sh <pane-index|name> <message...> — send a single-line message (typed keystrokes
-# + Enter) to another pane in THIS tmux window. Target resolution is delegated to
-# resolve-pane.sh, so it can never reach a pane in another window (E3/D20). Slash commands and
-# other control input must be typed rather than pasted, so this stays keystroke-based; use
-# tmux-paste.sh for a multi-line message body. Internal; called by other scripts.
+# + Enter) to another pane in THIS tmux window. Target resolution is left to resolve-pane.sh,
+# so it can never reach a pane in another window. Slash commands and other control
+# input must be typed rather than pasted, so this stays keystroke-based. Internal; agents
+# message each other through team/send-message.sh, which stamps the sender.
 set -u
 
 [ -n "${TMUX:-}" ] || { printf 'tmux-send.sh: not inside tmux\n' >&2; exit 1; }

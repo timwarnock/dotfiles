@@ -1,6 +1,6 @@
 #!/bin/sh
-# whoami.sh — print THIS pane's persona name (the Name in @persona "[ Name ]"), so the
-# worker scripts know whose slot to act on without the LLM passing (or knowing) it.
+# whoami.sh — print THIS pane's persona name (the Name in @persona "[ Name ]"), so the topic
+# scripts know who is acting without the LLM passing (or knowing) it.
 # Honors $TEAM_NAME as an override for non-tmux testing. Internal.
 set -u
 

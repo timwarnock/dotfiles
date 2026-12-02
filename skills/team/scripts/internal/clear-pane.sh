@@ -3,9 +3,9 @@
 # known-good state: flush the pane (interrupt a running turn, empty the input line),
 # /clear the conversation, then stamp the model with /model <model> and VERIFY the stamp
 # landed before returning. Every reset leaves the pane on an explicitly named model, so no
-# task inherits the previous task's model. The clear -> stamp -> verify half of the pane
-# primitive: reinit-pane.sh pairs it with tmux-send.sh (single-line re-instantiation), the
-# gate pairs it with tmux-paste.sh (paste a whole prompt). Internal.
+# topic inherits the previous topic's model. The clear -> stamp -> verify half of the pane
+# primitive: reinit-pane.sh pairs it with tmux-send.sh (single-line re-instantiation).
+# Internal.
 #
 # Flush (field-found, in order): Ctrl-C interrupts a running turn (and discards stray text
 # on an idle pane) — but interrupting RESTORES the interrupted prompt into the input box,
@@ -39,7 +39,7 @@ sleep 1
 
 sh "$dir/tmux-send.sh" "$target" "/clear" || exit "$?"
 
-# Settle: let the pane finish processing /clear before the stamp (D8).
+# Settle: let the pane finish processing /clear before the stamp.
 sleep 2
 
 # Stamp + verify. The count is a delta, not a bare grep: a failed /clear can leave OLD

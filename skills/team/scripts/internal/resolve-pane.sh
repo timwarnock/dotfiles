@@ -1,9 +1,9 @@
 #!/bin/sh
 # resolve-pane.sh <pane-index|name> — print the pane id of a target in THIS tmux window.
-# Window-scoped via `list-panes -t "$TMUX_PANE"` (E3/D20): a numeric target is a pane index,
-# anything else is matched against the @persona "[ Name ]" label. Single source of truth for
-# target resolution; tmux-send.sh and tmux-paste.sh both call it so neither can reach a pane
-# in another window. Internal.
+# Window-scoped via `list-panes -t "$TMUX_PANE"`: a numeric target is a pane index, anything
+# else is matched against the @persona "[ Name ]" label. Single source of truth for target
+# resolution; tmux-send.sh, clear-pane.sh and the topic scripts call it, so none can reach a
+# pane in another window. Internal.
 set -u
 
 [ -n "${TMUX:-}" ] || { printf 'resolve-pane.sh: not inside tmux\n' >&2; exit 1; }

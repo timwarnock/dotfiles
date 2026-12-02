@@ -1,7 +1,7 @@
 #!/bin/sh
-# label-pane.sh — set THIS pane's @persona label to "[ <Name> ]" (D15). The bootstrap
-# (SKILL.md instantiate) runs it instead of raw `tmux`, because roster/finish read this
-# label and it is therefore protocol state. Internal.
+# label-pane.sh — set THIS pane's @persona label to "[ <Name> ]". The bootstrap
+# (init-persona.sh) runs it instead of raw `tmux`, because whoami.sh, resolve-pane.sh and
+# worker-states.sh read this label and it is therefore team state. Internal.
 # Usage: label-pane.sh <Name>
 set -u
 

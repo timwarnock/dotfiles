@@ -1,7 +1,7 @@
 #!/bin/sh
 # state-dir.sh — resolve the team protocol state directory (the grid home's
-# thoughts/.team) and print it. This is the SINGLE resolution chokepoint: every worker and
-# manager script routes through it, so the protocol is airtight no matter which worktree an
+# thoughts/.team) and print it. This is the SINGLE resolution chokepoint: every team script
+# routes through it, so the protocol is airtight no matter which worktree an
 # agent builds in. Internal; never called directly by an LLM.
 #
 # Resolution order:
@@ -12,7 +12,7 @@
 #   3. A derived worktree records its grid home at <toplevel>/thoughts/TEAM_HOME — present
 #      and non-empty -> use the home it records.
 #   4. else <toplevel>/thoughts/ present -> this is the grid home -> <toplevel>/thoughts/.team
-#      (.team is created lazily on the first delegation, so resolution keys on thoughts/).
+#      (.team is created lazily when the first topic is held, so resolution keys on thoughts/).
 #   5. else -> not a team workspace: print a clear directive to stderr and exit non-zero.
 #
 # Contract: on success prints the .team path and exits 0. On the wrong-place case it still
