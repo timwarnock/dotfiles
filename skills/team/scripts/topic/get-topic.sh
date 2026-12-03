@@ -2,9 +2,10 @@
 # get-topic.sh — print the topic THIS member holds, or "idle". Manager or worker.
 #
 # Prints the topic's name, who started it, its doc path, the epic's notes (none in explore
-# mode), its recorded worktrees, then the doc itself. Read-only and idempotent: run it at boot and again after any context reset to
+# mode), its recorded worktrees, then the doc itself. Idempotent: run it at boot and again after any context reset to
 # recover the topic. It also (re)sets this pane's status-line badge, which a reset of the
-# pane leaves stale.
+# pane leaves stale, and puts this pane back on the topic's Slack thread when the topic was
+# on Slack and this pane is not (a pane that was killed and made again, a reboot).
 set -u
 
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -20,6 +21,10 @@ name=$(topic_held_by "$me") || {
 origin=$(head -n 1 "$state/topics/$name/origin" 2>/dev/null)
 doc=$(topic_doc "$name")
 topic_own_pane && topic_badge "$TMUX_PANE" "$name" "${origin:-assigned}"
+# slack/slack-on.sh keeps the topic's Slack thread in topics/<name>/slack.
+if topic_own_pane && [ -s "$state/topics/$name/slack" ]; then
+    python3 "$dir/../slack/slacksync.py" rejoin "$TMUX_PANE" "$state/topics/$name/slack" || true
+fi
 
 printf 'topic:     %s (%s)\n' "$name" "$(topic_origin_text "$origin")"
 printf 'doc:       %s\n' "$doc"

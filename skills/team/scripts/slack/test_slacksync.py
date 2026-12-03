@@ -99,6 +99,10 @@ def fake_api(method, params, post=False, via="bot"):
 
 real_api = s.api
 s.api = fake_api
+# No watcher is started by these tests unless a test says so: `watcher_asks` counts the asks.
+watcher_asks = []
+real_ensure = s.ensure_watcher
+s.ensure_watcher = lambda *a, **k: watcher_asks.append(1) or "started"
 
 
 def posted():
@@ -288,8 +292,8 @@ shown[0] = True
 s.unset_opt(pane, "@slack_pending")
 s.set_opt(pane, "@persona", "[ Ed ]")
 s.set_opt(pane, "@topic", "foo-bar")
-BUSY = ":hourglass_flowing_sand: *Ed* `ME-1234` foo-bar slack sync for <@UOWNER>"
-WAITING = ":blob_wave: *Ed* `ME-1234` foo-bar slack sync for <@UOWNER>"
+BUSY = ":hourglass_flowing_sand: *Ed* `ME-1234:foo-bar`"
+WAITING = ":blob_wave: *Ed* `ME-1234:foo-bar`"
 calls.clear()
 run_hook({"hook_event_name": "UserPromptSubmit", "prompt": "[via Slack] go"})
 check("prompt submitted: top message shows busy", updates() == [BUSY])
@@ -410,7 +414,7 @@ run_hook({"hook_event_name": "Stop", "last_assistant_message": "Topic finished."
 check("the closing reply is still posted", posted() == ["Topic finished."])
 s.sweep()
 check("turn over: thread archived with its old title, pane unlinked",
-      updates()[-1] == ":file_cabinet: *Ed* `ME-1234` foo-bar slack sync for <@UOWNER>"
+      updates()[-1] == ":file_cabinet: *Ed* `ME-1234:foo-bar`"
       and s.linked_panes() == [])
 # a pane put on Slack while it holds no topic is not archived for lacking one
 s.set_opt(pane, "@slack_channel", "C1")
@@ -430,13 +434,11 @@ s.unset_opt(pane, "@topic")
 calls.clear()
 check("archive returns ok", s.archive(pane) == 0)
 check("archived: top message shows the file cabinet with the old title",
-      updates() == [":file_cabinet: *Ed* `ME-1234` foo-bar slack sync for <@UOWNER>"])
+      updates() == [":file_cabinet: *Ed* `ME-1234:foo-bar`"])
 check("archived pane is no longer linked", s.linked_panes() == [])
 
 # --- "put this on Slack": on / off, only for a pane with a valid team persona
-started = []
-real_ensure = s.ensure_watcher
-s.ensure_watcher = lambda: started.append(1) or "started"
+watcher_asks.clear()
 s.set_opt(pane, "@topic", "foo-bar")
 s.set_opt(pane, "@persona", "")
 calls.clear()
@@ -455,11 +457,11 @@ check("on posts the top message, then the summary as the first reply in that thr
 lp = s.linked_panes()
 check("on links the pane to the new thread and starts the watcher",
       len(lp) == 1 and lp[0]["@slack_thread"] == "200.000001" and lp[0]["@slack_seen"] == "200.000001"
-      and lp[0]["@slack_channel"] == "C9" and started == [1])
+      and lp[0]["@slack_channel"] == "C9" and watcher_asks == [1])
 calls.clear()
 check("on again creates no second thread", s.on(pane, "Another summary.") == 0 and calls == [])
 check("off archives the thread and unlinks the pane",
-      s.off(pane) == 0 and updates() == [":file_cabinet: *Ed* `ME-1234` foo-bar slack sync for <@UOWNER>"] and s.linked_panes() == [])
+      s.off(pane) == 0 and updates() == [":file_cabinet: *Ed* `ME-1234:foo-bar`"] and s.linked_panes() == [])
 
 # --- the watcher is started once, detached, and can be stopped
 s.ensure_watcher = real_ensure
@@ -526,7 +528,7 @@ def lines_logged(word):
 
 
 configure(owner="UOWNER", channel="C9")  # no route named: chrome is the default
-s.ensure_watcher = lambda: started.append(1) or "started"
+s.ensure_watcher = lambda *a, **k: watcher_asks.append(1) or "started"
 s.inject = lambda p, t: injected.append(t) or True
 
 # Slack sync is per topic: the thread is archived when the topic is finished, so a pane that
@@ -1630,6 +1632,250 @@ check("with an owner the call goes to the browser, for that owner's session",
       d["ok"] and asked == [{"owner": "UOWNER"}])
 s.chrome.api, s.chrome.status = real_chrome_api, real_chrome_status
 configure(owner="UOWNER", channel="C9")
+
+# ================================================== a pane that comes back rejoins its thread
+# A pane's link to its thread lives in tmux pane options, and those end with the pane: a
+# killed pane, a killed tmux window, a reboot. So the link is also kept in a file that the
+# team skill names, in the state folder of the pane's topic, and a member that comes back in
+# a new pane is put back on its thread from that file.
+def new_pane():
+    """A new pane of the same member: Ed, holding the topic foo-bar, in the same directory."""
+    p = subprocess.run(T + ["new-window", "-d", "-P", "-F", "#{pane_id}", "-c", WORKDIR, "cat"],
+                       capture_output=True, text=True, check=True).stdout.strip()
+    s.set_opt(p, "@persona", "[ Ed ]")
+    s.set_opt(p, "@topic", "foo-bar")
+    return p
+
+
+def kept():
+    try:
+        with open(KEEP) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+KEEP = os.path.join(TMP, "topics", "foo-bar", "slack")
+os.makedirs(os.path.dirname(KEEP))
+s.ensure_watcher = lambda *a, **k: watcher_asks.append(1) or "started"
+s.inject = lambda p, t: injected.append(t) or True
+s.unlink(pane)
+first = new_pane()
+calls.clear()
+msgs[:] = []
+next_ts[0] = "900.000001"
+check("on, told where the link is kept, puts the pane on Slack", s.on(first, "A summary.", KEEP) == 0)
+check("and writes the thread's channel, ts and route to that file",
+      kept() == "DSELF 900.000001 chrome\n" and s.pane_opt(first, "@slack_file") == KEEP)
+subprocess.run(T + ["kill-pane", "-t", first], check=True)
+check("the pane is killed: its link is gone with it, and the file is still there",
+      s.linked_panes() == [] and kept() == "DSELF 900.000001 chrome\n")
+
+back = new_pane()
+s.unset_opt(back, "@persona")
+calls.clear()
+code, out = printed(s.rejoin, back, KEEP)
+check("a pane without a persona is not put back on the thread, and is told why",
+      code == 1 and "persona" in out and calls == [] and s.linked_panes() == [])
+s.set_opt(back, "@persona", "[ Ed ]")
+s.unset_opt(back, "@topic")
+code, out = printed(s.rejoin, back, KEEP)
+check("nor is a pane that holds no topic",
+      code == 1 and "holds no topic" in out and calls == [] and s.linked_panes() == [])
+s.set_opt(back, "@topic", "foo-bar")
+fail["conversations.replies"] = "thread_not_found"
+code, out = printed(s.rejoin, back, KEEP)
+check("when Slack does not show the thread, the pane is not linked, the member is told why, "
+      "and the file stays for the next try",
+      code == 1 and "not back on Slack" in out and "thread_not_found" in out
+      and s.linked_panes() == [] and kept() == "DSELF 900.000001 chrome\n")
+fail.clear()
+msgs[:] = [{"ts": "900.000050", "user": "UOWNER", "client_msg_id": "c900.000050",
+            "text": "written while no pane was on the thread"}]
+calls.clear()
+watcher_asks.clear()
+code, out = printed(s.rejoin, back, KEEP)
+lp = s.linked_panes()
+check("the member comes back in a new pane: that pane is put back on the same thread, on the "
+      "same route (the red border follows @slack_thread)",
+      code == 0 and len(lp) == 1 and lp[0]["pane_id"] == back and lp[0]["@slack_channel"] == "DSELF"
+      and lp[0]["@slack_thread"] == "900.000001" and lp[0]["@slack_via"] == "chrome")
+check("the member is told that the pane is back on Slack", "back on Slack" in out)
+check("the thread's top message shows the session at work again",
+      updates() == [":hourglass_flowing_sand: *Ed* `ME-1234:foo-bar`"])
+check("the watcher is started for it", watcher_asks == [1])
+check("the new pane keeps its link in the same file",
+      s.pane_opt(back, "@slack_file") == KEEP and kept() == "DSELF 900.000001 chrome\n")
+injected.clear()
+s.poll_once("UOWNER", ".", {})
+check("what the owner wrote while no pane was on the thread is not typed: it stays in Slack",
+      injected == [])
+msgs.append({"ts": "900.000060", "user": "UOWNER", "client_msg_id": "c900.000060", "text": "and now?"})
+next_ts[0] = "900.000061"
+s.poll_once("UOWNER", ".", {})
+check("what the owner writes from then on is typed into the new pane", injected == ["and now?"])
+before_pane = os.environ["TMUX_PANE"]
+os.environ["TMUX_PANE"] = back
+calls.clear()
+next_ts[0] = "900.000070"
+run_hook({"hook_event_name": "UserPromptSubmit", "prompt": "[via Slack] and now?"})
+run_hook({"hook_event_name": "Stop", "last_assistant_message": "Here again."})
+check("and the new pane's reply to it goes to the thread",
+      [x for x in posted() if "Here again." in x] != []
+      and all(p.get("thread_ts", "900.000001") == "900.000001" for m, p in calls if m == "chat.postMessage"))
+watcher_asks.clear()
+run_hook({"hook_event_name": "PostToolUse", "tool_name": "Bash"})
+check("every hook of a pane on Slack makes sure the watcher runs, so a watcher that died "
+      "comes back with the session's next step", watcher_asks == [1])
+os.environ["TMUX_PANE"] = pane
+watcher_asks.clear()
+run_hook({"hook_event_name": "PostToolUse", "tool_name": "Bash"})
+check("a hook of a pane that is not on Slack starts no watcher", watcher_asks == [])
+os.environ["TMUX_PANE"] = before_pane
+
+calls.clear()
+watcher_asks.clear()
+code, out = printed(s.rejoin, back, KEEP)
+check("a pane that is on Slack already is left as it is: no Slack call, no word",
+      code == 0 and out == "" and calls == [] and watcher_asks == [])
+check("the command line reaches the same thing", s.main(["slacksync.py", "rejoin", back, KEEP]) == 0)
+
+check("off archives the thread and removes the file: nobody is put back on an archived thread",
+      s.off(back) == 0 and kept() is None and s.pane_opt(back, "@slack_file") == "")
+for label, content in (("no file", None), ("an empty file", ""), ("a file that holds no link", "not a link\n"),
+                       ("a file with a route that does not exist", "DSELF 900.000001 pigeon\n")):
+    if content is not None:
+        with open(KEEP, "w") as f:
+            f.write(content)
+    calls.clear()
+    code, out = printed(s.rejoin, back, KEEP)
+    check("%s: the pane is not put on Slack, and nothing is asked of Slack" % label,
+          code == 0 and out == "" and calls == [] and s.linked_panes() == [])
+os.remove(KEEP)
+
+next_ts[0] = "910.000001"
+msgs[:] = []
+s.on(back, "A summary.", KEEP)
+s.unset_opt(back, "@topic")  # the topic is finished
+s.set_opt(back, "@slack_status", "waiting")
+s.sweep()
+check("the thread of a finished topic is archived, and its file is removed with it",
+      s.linked_panes() == [] and kept() is None)
+
+s.set_opt(back, "@topic", "foo-bar")
+next_ts[0] = "920.000001"
+s.on(back, "A summary.", KEEP)
+with open(KEEP, "w") as f:
+    f.write("DSELF 999.000009 chrome\n")  # the file was written again since, for another thread
+s.off(back)
+check("off leaves a file alone that holds another thread than the pane's",
+      kept() == "DSELF 999.000009 chrome\n")
+os.remove(KEEP)
+
+next_ts[0] = "930.000001"
+s.on(back, "A summary.")  # the way a pane was put on Slack before links were kept
+check("without a file to keep the link in, on works as before and keeps nothing",
+      len(s.linked_panes()) == 1 and kept() is None and s.pane_opt(back, "@slack_file") == "")
+calls.clear()
+code, out = printed(s.on, back, "", KEEP)
+check("a pane that is on Slack already gets its link written when on is asked again with a "
+      "file: no second thread",
+      code == 0 and calls == [] and kept() == "DSELF 930.000001 chrome\n"
+      and s.pane_opt(back, "@slack_file") == KEEP)
+third = new_pane()
+loop_guard = s.sent_file("930.000001")
+with open(loop_guard, "a") as f:
+    f.write("")
+code, out = printed(s.rejoin, third, KEEP)
+lp = s.linked_panes()
+check("the member comes back in another pane while the old one still stands: the thread moves "
+      "to the new pane, so that it is never typed into two panes",
+      code == 0 and [p["pane_id"] for p in lp] == [third] and lp[0]["@slack_thread"] == "930.000001")
+check("what belongs to the thread stays: the file the link is kept in, and the loop guard's memory",
+      kept() == "DSELF 930.000001 chrome\n" and os.path.exists(loop_guard))
+s.unlink(third)
+check("unlink removes the file too", kept() is None)
+subprocess.run(T + ["kill-pane", "-t", back], check=True)
+subprocess.run(T + ["kill-pane", "-t", third], check=True)
+
+# ---- stop is the owner's off switch; a watcher that died is another matter
+s.ensure_watcher = real_ensure
+
+
+def watcher_is(running):
+    for _ in range(30):
+        if s.watcher_running() == running:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+check("a pane that is put on Slack starts the watcher", s.ensure_watcher() == "started" and watcher_is(True))
+with open(os.path.join(STATE, "poller.lock")) as f:
+    os.kill(int(f.read().strip()), 9)  # the watcher dies
+check("the watcher died", watcher_is(False))
+check("the next hook of a pane on Slack starts it again",
+      s.ensure_watcher(auto=True) == "started" and watcher_is(True))
+check("stop ends it", s.stop() == 0 and watcher_is(False))
+check("after stop a hook does not start it again: stop is the owner's off switch",
+      s.ensure_watcher(auto=True) == "stopped" and not s.watcher_running())
+check("putting a pane on Slack, or a pane that rejoins its thread, starts it again",
+      s.ensure_watcher() == "started" and watcher_is(True))
+check("and from then on a hook keeps it running too", s.ensure_watcher(auto=True) == "running")
+s.stop()
+check("the watcher is gone at the end of this test", watcher_is(False))
+s.ensure_watcher = lambda *a, **k: watcher_asks.append(1) or "started"
+
+# ---- a timer keeps the watcher running too: slack-launchd.sh has launchd run `ensure`
+# every 30 seconds, for a watcher that dies while every session on Slack sits idle
+s.ensure_watcher = real_ensure
+os.remove(os.path.join(STATE, "stopped"))
+check("the timer starts no watcher while no pane is on Slack",
+      s.linked_panes() == [] and s.keep_running() == 0 and not s.watcher_running())
+timer_pane = new_pane()
+s.set_opt(timer_pane, "@slack_channel", "DSELF")
+s.set_opt(timer_pane, "@slack_thread", "940.000001")
+check("with a pane on Slack and no watcher, the timer starts one", s.keep_running() == 0 and watcher_is(True))
+with open(os.path.join(STATE, "poller.lock")) as f:
+    first_watcher = int(f.read().strip())
+check("the timer leaves a running watcher alone", s.keep_running() == 0 and watcher_is(True)
+      and int(open(os.path.join(STATE, "poller.lock")).read().strip()) == first_watcher)
+os.kill(first_watcher, 9)  # the watcher dies while every session sits idle
+check("the watcher died", watcher_is(False))
+check("the timer starts it again", s.keep_running() == 0 and watcher_is(True))
+check("stop ends it", s.stop() == 0 and watcher_is(False))
+check("after stop the timer does not start it again", s.keep_running() == 0 and not s.watcher_running())
+os.remove(os.path.join(STATE, "stopped"))
+configure(channel="C9")
+check("without an owner the timer starts nothing", s.keep_running() == 0 and not s.watcher_running())
+configure(owner="UOWNER", channel="C9")
+check("the command line reaches the timer's check", s.main(["slacksync.py", "ensure"]) == 0 and watcher_is(True))
+s.stop()
+check("the watcher is gone at the end of this test too", watcher_is(False))
+s.unlink(timer_pane)
+subprocess.run(T + ["kill-pane", "-t", timer_pane], check=True)
+s.ensure_watcher = lambda *a, **k: watcher_asks.append(1) or "started"
+
+# ---- a round that fails does not end the watcher
+rounds = []
+
+
+def bad_round(*a):
+    rounds.append(1)
+    if len(rounds) == 1:
+        raise RuntimeError("a round that fails")
+    raise KeyboardInterrupt  # ends this test's watcher
+
+
+real_once, s.poll_once = s.poll_once, bad_round
+try:
+    s.poll(0)
+except KeyboardInterrupt:
+    pass
+s.poll_once = real_once
+check("a round of the watcher that fails does not end the watcher: the failure is logged "
+      "and the next round runs", len(rounds) == 2 and lines_logged("a round that fails") == 1)
+check("that watcher let go of its lock", watcher_is(False))
 
 # ================================================== working files stay out of the program's folder
 check("the program made its working folder itself, readable by the user only, and its log is there",

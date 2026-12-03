@@ -114,6 +114,10 @@ is archived when that topic is finished.
   TEAM_EOF
   ```
 - The user says "take this off Slack" or "stop syncing with Slack": run `slack/slack-off.sh`.
+- The thread outlives your pane. When you come back in another pane (the pane was killed and
+  made again, or the machine was rebooted), `topic/get-topic.sh` puts your pane back on your
+  topic's thread and prints `back on Slack: ...`, or `not back on Slack: ...` with the
+  reason. Tell the user what it printed, in one line.
 
 While your pane is on Slack:
 

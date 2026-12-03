@@ -31,16 +31,23 @@ A pane is "linked" when it carries these tmux pane options:
                   has to make show as unread
   @slack_topic    the topic the pane held while on Slack; once that topic is finished
                   and the session is not mid-turn, the watcher archives the thread
+  @slack_file     the file the link is also kept in, see "A pane that comes back" below
 
 Subcommands:
-  on [PANE]                      put a pane on Slack: create its thread, post the summary
+  on [PANE [FILE]]               put a pane on Slack: create its thread, post the summary
                                  given on stdin as its first reply, link the pane, make
-                                 sure the watcher runs (PANE defaults to $TMUX_PANE)
+                                 sure the watcher runs (PANE defaults to $TMUX_PANE), and
+                                 keep the link in FILE too
+  rejoin PANE FILE               put a pane that is not on Slack back on the thread kept
+                                 in FILE; does nothing when FILE holds no link
   off [PANE]                     take a pane off Slack: mark its thread archived, unlink it
   status                         linked panes, whether the watcher runs, and whether the
                                  automation Chrome is signed in to Slack
   stop                           stop the watcher (nothing from Slack is typed any more)
+                                 until a pane is put on Slack or rejoins its thread
   poll [seconds]                 the watcher: type the owner's thread replies into panes
+  ensure                         start the watcher when a pane is on Slack and none runs
+                                 (what the timer of slack-launchd.sh runs)
   hook                           Claude Code hook entry point (hook JSON on stdin)
   link PANE CHANNEL THREAD_TS [chrome|bot]
                                  link a pane to an existing thread (route: TEAM_SLACK_VIA)
@@ -51,9 +58,25 @@ file of the team skill. Without one, nothing is posted from it and nothing is ty
 And a pane is put on Slack only while it holds a topic (its @topic option, the team skill's
 topic badge): the thread belongs to that topic and is archived when the topic is finished.
 
-The thread's top message is "<emoji> *Persona* `directory` topic slack sync for @owner"
-(Slack shows the persona in bold, the directory as code, and the owner as a mention, so
-other people in the channel see whose thread it is and what it is); the emoji shows whether the
+A pane that comes back. The pane options end with the pane: a killed pane, a killed tmux
+window, a reboot. So `on` also writes the link (channel, thread ts, route) to FILE, a file
+the team skill names: it lies in the state folder of the pane's topic, which stands for
+the directory, the topic and the member that holds it. When that member comes back in
+another pane, the team skill's get-topic.sh runs `rejoin` with the same file, and the new
+pane is linked to the same thread, starting after the thread's newest message: what the
+owner wrote while no pane was on the thread stays in Slack. A pane that still carries that
+thread is taken off it: the thread follows the member, and one thread is never typed into
+two panes. The file is removed when the pane is taken off Slack or its thread is archived.
+
+The watcher is kept running: a round that fails is logged and the next one runs, and every
+hook of a pane on Slack starts the watcher when none runs, so one that died comes back
+with the session's next step. A watcher that dies while every session sits idle has no
+such next step: for that, slack-launchd.sh (macOS only) has launchd run `ensure` every 30
+seconds. `stop` is the owner's off switch and is respected by the hooks and by that timer:
+after it only `on` or `rejoin` starts the watcher again.
+
+The thread's top message is "<emoji> *Persona* `directory:topic`" and nothing more (Slack
+shows the persona in bold, and directory and topic as code); the emoji shows whether the
 session is busy, waiting for the owner, or archived. A thread reply from the owner is typed
 into the pane unless it starts with the keep prefix ("." by default) or with an emoji, which
 keeps it in Slack.
@@ -571,7 +594,7 @@ def inject(pane, text):
 # --------------------------------------------------------------- status
 
 def title(pane):
-    """"*Persona* `directory` topic", remembered so it survives the topic badge being cleared.
+    """"*Persona* `directory:topic`", remembered so it survives the topic badge being cleared.
 
     The directory is the last part of the pane's working directory (the ticket for a team
     pane), the same thing the tmux pane border shows. The tmux window name is not used: the
@@ -584,16 +607,15 @@ def title(pane):
         return kept
     if topic and topic != pane_opt(pane, "@slack_topic"):
         set_opt(pane, "@slack_topic", topic)
-    text = " ".join(x for x in (persona and "*%s*" % persona,
-                                directory and "`%s`" % directory, topic) if x)
+    place = ":".join(x for x in (directory, topic) if x)
+    text = " ".join(x for x in (persona and "*%s*" % persona, place and "`%s`" % place) if x)
     if text != kept:
         set_opt(pane, "@slack_title", text)
     return text
 
 
 def top_message(pane, status):
-    cfg = config()
-    return "%s %s slack sync for <@%s>" % (cfg["emoji"][status], title(pane), cfg.get("owner", ""))
+    return "%s %s" % (config()["emoji"][status], title(pane))
 
 
 def set_status(pane, channel, thread, status, force=False):
@@ -858,7 +880,10 @@ def poll(interval):
     log("poll started, interval", interval)
     bot = {}  # holds the bot's own Slack user id once a pane on the bot route needed it
     while True:
-        poll_once(cfg["owner"], cfg["keep_prefix"], bot)
+        try:
+            poll_once(cfg["owner"], cfg["keep_prefix"], bot)
+        except Exception as e:  # a round that fails must not end the watcher
+            log("poll round failed:", repr(e))
         time.sleep(interval)
 
 
@@ -901,8 +926,21 @@ def watcher_running():
         return False
 
 
-def ensure_watcher():
-    """Start the watcher as its own detached process unless one already runs."""
+def ensure_watcher(auto=False):
+    """Start the watcher as its own detached process unless one already runs.
+
+    `auto`: a hook asks, not a command. The hooks keep the watcher running, but `stop` is the
+    owner's off switch: after it only a pane that is put on Slack or that rejoins its
+    thread starts the watcher again."""
+    stopped = settings.state_file("stopped")
+    if auto:
+        if os.path.exists(stopped):
+            return "stopped"
+    else:
+        try:
+            os.remove(stopped)
+        except OSError:
+            pass
     if watcher_running():
         return "running"
     out = open(settings.state_file("watcher.out"), "a")
@@ -912,7 +950,20 @@ def ensure_watcher():
     return "started"
 
 
+def keep_running():
+    """What a timer runs (slack-launchd.sh): start the watcher when a pane is on Slack and no
+    watcher runs. Like a hook it respects stop. While no pane is on Slack, or nobody's
+    messages may be typed (no owner), there is nothing to keep running."""
+    if config().get("owner") and linked_panes() and ensure_watcher(auto=True) == "started":
+        log("the timer found no watcher running")
+    return 0
+
+
 def stop():
+    try:  # the hooks do not start the watcher again: see ensure_watcher()
+        open(settings.state_file("stopped"), "w").close()
+    except OSError:
+        pass
     if not watcher_running():
         print("watcher is not running")
         return 0
@@ -954,7 +1005,37 @@ NO_TOPIC = ("refused: this pane holds no topic. Slack sync is per topic, so that
             "then ask again.")
 
 
-def on(pane, summary):
+def read_link(path):
+    """(channel, thread, route) from the file a link is kept in, or None when it holds none."""
+    try:
+        with open(path) as f:
+            parts = f.read().split()
+    except (OSError, TypeError, ValueError):
+        return None
+    if (len(parts) != 3 or not settings.CHANNEL_ID.match(parts[0])
+            or not re.fullmatch(r"\d+\.\d+", parts[1]) or parts[2] not in ("chrome", "bot")):
+        return None
+    return tuple(parts)
+
+
+def keep_link(pane, path):
+    """Write a linked pane's channel, thread and route to `path` too, and remember the path
+    on the pane. See "A pane that comes back" at the top."""
+    if not path:
+        return
+    try:
+        with open(path, "w") as f:
+            f.write("%s %s %s\n" % (pane_opt(pane, "@slack_channel"),
+                                    pane_opt(pane, "@slack_thread"), route(pane)))
+    except OSError as e:
+        log("keep", pane, "could not write", path, repr(e))
+        print("warning: the link could not be written to %s (%s): this pane will not be put "
+              "back on its thread when it comes back" % (path, e.__class__.__name__))
+        return
+    set_opt(pane, "@slack_file", path)
+
+
+def on(pane, summary, keep=None):
     if not pane:
         print("refused: not inside a tmux pane")
         return 1
@@ -963,6 +1044,7 @@ def on(pane, summary):
               "team member started with /team <Name>.")
         return 1
     if pane_opt(pane, "@slack_thread"):
+        keep_link(pane, keep)
         print("already on Slack: channel %s thread %s; watcher %s"
               % (pane_opt(pane, "@slack_channel"), pane_opt(pane, "@slack_thread"), ensure_watcher()))
         return 0
@@ -1005,6 +1087,7 @@ def on(pane, summary):
     set_opt(pane, "@slack_thread", d["ts"])
     set_opt(pane, "@slack_seen", d["ts"])
     set_opt(pane, "@slack_status", "working")
+    keep_link(pane, keep)
     log("on", pane, channel, d["ts"])
     if not say(pane, channel, d["ts"], summary):
         print("warning: the thread exists but the summary could not be posted")
@@ -1169,6 +1252,7 @@ def hook():
     channel, thread = pane_opt(pane, "@slack_channel"), pane_opt(pane, "@slack_thread")
     if not (channel and thread) or not persona_name(pane):
         return 0
+    ensure_watcher(auto=True)  # a watcher that died comes back with the session's next step
     try:
         d = json.load(sys.stdin)
     except ValueError:
@@ -1235,34 +1319,86 @@ def hook():
 
 # ------------------------------------------------------------------ cli
 
-def link(pane, channel, thread, via=None):
+def attach(pane, channel, thread, via):
+    """Link a pane to an existing thread, starting after the thread's newest message.
+    Returns what is wrong, or None when the pane is linked."""
     if not pane_opt(pane, "@topic"):
-        print(NO_TOPIC)
-        return 1
-    via = via or config().get("via")
+        return NO_TOPIC
     if via not in ("chrome", "bot"):
-        print("the route must be \"chrome\" or \"bot\"")
-        return 1
+        return "the route must be \"chrome\" or \"bot\""
     d = api("conversations.replies", {"channel": channel, "ts": thread, "limit": 200}, via=via)
     if not d.get("ok"):
-        print("cannot read thread:", d.get("error"))
-        return 1
+        return "cannot read thread: %s" % d.get("error")
     latest = max((m["ts"] for m in d.get("messages", [])), key=ts_key, default=thread)
     set_opt(pane, "@slack_via", via)
     set_opt(pane, "@slack_channel", channel)
     set_opt(pane, "@slack_thread", thread)
     set_opt(pane, "@slack_seen", latest)
     log("linked", pane, channel, thread)
-    print("linked %s to %s thread %s (ignoring replies up to %s)" % (pane, channel, thread, latest))
+    return None
+
+
+def link(pane, channel, thread, via=None):
+    problem = attach(pane, channel, thread, via or config().get("via"))
+    if problem:
+        print(problem)
+        return 1
+    print("linked %s to %s thread %s (ignoring replies up to %s)"
+          % (pane, channel, thread, pane_opt(pane, "@slack_seen")))
     return 0
 
 
-def unlink(pane):
-    try:
-        os.remove(sent_file(pane_opt(pane, "@slack_thread")))
-    except OSError:
-        pass
+def rejoin(pane, path):
+    """Put a pane that is not on Slack back on the thread kept in `path`: see "A pane that
+    comes back" at the top. Does nothing, and says nothing, for a pane that is on Slack
+    already or a file that holds no link."""
+    if not pane:
+        print("refused: not inside a tmux pane")
+        return 1
+    if pane_opt(pane, "@slack_thread"):
+        return 0
+    kept = read_link(path)
+    if not kept:
+        return 0
+    channel, thread, via = kept
+    problem = (None if persona_name(pane) else "this pane has no valid team persona")
+    problem = problem or attach(pane, channel, thread, via)
+    if problem:
+        log("rejoin", pane, "failed:", problem)
+        print("not back on Slack: %s. The thread this topic was on is kept; run "
+              "topic/get-topic.sh again once that is solved." % problem.rstrip("."))
+        return 1
+    for other in linked_panes():  # the thread follows the member: no second pane keeps it
+        if (other["pane_id"] != pane and other["@slack_thread"] == thread
+                and other["@slack_channel"] == channel):
+            unlink(other["pane_id"], moved=True)
+    set_opt(pane, "@slack_file", path)
+    set_status(pane, channel, thread, "working", force=True)
+    log("rejoined", pane, channel, thread)
+    print("back on Slack: this pane is on its topic's Slack thread again; watcher %s. What the "
+          "user writes in that thread arrives here starting with \"%s\", and only your reply "
+          "to such a message is posted there. What the user wrote there while no pane was on "
+          "the thread stays in Slack." % (ensure_watcher(), PREFIX.strip()))
+    return 0
+
+
+def unlink(pane, moved=False):
+    """Remove a pane's link. `moved`: its thread goes on in another pane, so what belongs to
+    the thread stays: the loop guard's memory and the file the link is kept in."""
+    kept = pane_opt(pane, "@slack_file")
+    here = (pane_opt(pane, "@slack_channel"), pane_opt(pane, "@slack_thread"))
+    if not moved:
+        try:
+            os.remove(sent_file(pane_opt(pane, "@slack_thread")))
+        except OSError:
+            pass
+        if kept and (read_link(kept) or ())[:2] == here:  # not a file of another thread
+            try:
+                os.remove(kept)
+            except OSError:
+                pass
     for name in ("@slack_channel", "@slack_via", "@slack_thread", "@slack_seen", "@slack_ask",
+                 "@slack_file",
                  "@slack_answer",
                  "@slack_status", "@slack_title", "@slack_rejected", "@slack_reply",
                  "@slack_topic", "@slack_pending", "@slack_unread", "@slack_turn"):
@@ -1306,13 +1442,17 @@ def status():
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ""
     here = os.environ.get("TMUX_PANE", "")
-    if cmd == "on" and len(argv) in (2, 3):
+    if cmd == "on" and len(argv) in (2, 3, 4):
         summary = "" if sys.stdin.isatty() else sys.stdin.read()
-        return on(argv[2] if len(argv) == 3 else here, summary)
+        return on(argv[2] if len(argv) > 2 else here, summary, argv[3] if len(argv) == 4 else None)
+    if cmd == "rejoin" and len(argv) == 4:
+        return rejoin(argv[2], argv[3])
     if cmd == "off" and len(argv) in (2, 3):
         return off(argv[2] if len(argv) == 3 else here)
     if cmd == "stop":
         return stop()
+    if cmd == "ensure" and len(argv) == 2:
+        return keep_running()
     if cmd == "poll":
         return poll(float(argv[2]) if len(argv) > 2 else 5)
     if cmd == "hook":
