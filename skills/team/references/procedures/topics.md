@@ -1,8 +1,6 @@
 # Topics: the doc, the lifecycle, the scripts
 
-A **topic** is one isolated body of work that needs its own conversation with the user. It
-may take several PRs. Every topic is written up in one file in the grid home:
-`thoughts/topic-<name>.md`.
+Every topic is written up in one file in the ticket worktree: `thoughts/topic-<name>.md`.
 
 ## The name
 

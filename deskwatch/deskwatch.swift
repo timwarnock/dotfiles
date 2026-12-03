@@ -33,24 +33,18 @@ let DEFAULT_SEATED_LIMIT: UInt32 = 900
 let READINGS_TO_CHECK = 3
 let RESET_BELOW_KEY = "resetBelowMillimeters"
 let DEFAULT_RESET_BELOW: UInt32 = 800
-let CHECK_AFTER_KEY = "checkAfterSeconds"
 let LOG_READINGS_KEY = "logReadings"
 
 enum PhotoKind: String {
-    case locked = "lock"
     case check = "check"
-    case absentCheck = "absent check"
     case unlocked = "unlock"
 }
 
 var sensor: IOHIDDevice? = nil
 var lastReadingAt = Date()
 var present: Bool? = nil
-var lastProximity: UInt32 = 0
-var checkTimer: Timer? = nil
-var checkDone = false
-var readingsPastLimit = 0
-var absentButClose = false
+var farReadings = 0
+var checked = false
 var screenIsLocked = false
 var deskDisplays = Set<String>()
 var awaitingUnlockPhoto = false
@@ -88,10 +82,6 @@ func resetBelow() -> UInt32 {
     return value > 0 ? UInt32(value) : DEFAULT_RESET_BELOW
 }
 
-func checkAfterSeconds() -> TimeInterval {
-    UserDefaults.standard.double(forKey: CHECK_AFTER_KEY)
-}
-
 func stallSeconds() -> TimeInterval {
     let value = UserDefaults.standard.double(forKey: STALL_SECONDS_KEY)
     return value > 0 ? value : DEFAULT_STALL_SECONDS
@@ -104,11 +94,6 @@ func lockScreen() {
         return
     }
     log("locked (result \(unsafeBitCast(symbol, to: LockFunction.self)()))")
-}
-
-func lockAndTakePhoto() {
-    lockScreen()
-    wantPhoto(.locked)
 }
 
 func externalDisplays() -> Set<String> {
@@ -183,85 +168,25 @@ func handleReading(_ bytes: [UInt8], _ source: String) {
         log("reading (\(source)): presence \(presence), proximity \(proximity)")
     }
     guard proximity != 0 else { return }
-    lastProximity = proximity
-    if presence == 0 {
-        sensorSaysAbsent(proximity)
-    } else {
-        sensorSaysPresent(proximity)
-    }
+    sensorSays(presence != 0, proximity)
 }
 
-func sensorSaysAbsent(_ proximity: UInt32) {
-    cancelCheck()
-    checkDone = false
-    readingsPastLimit = 0
-    if present == false {
-        if absentButClose, proximity > seatedLimit() {
-            absentButClose = false
-            log("distance now past \(seatedLimit())mm while the sensor says absent (proximity \(proximity)); locking")
-            lockAndTakePhoto()
-        }
-        return
-    }
-    present = false
-    log("left (proximity \(proximity))")
-    rememberDeskDisplays()
-    if wantedPhoto == .unlocked { dropPhoto("they left before the camera came back") }
-    guard !awaitingUnlockPhoto else {
-        log("already locked by DeskWatch since the last unlock")
-        return
-    }
-    if proximity <= seatedLimit(), !screenIsLocked, pickCamera() != nil {
-        absentButClose = true
-        log("something is still within \(seatedLimit())mm; checking with a photo before locking")
-        wantPhoto(.absentCheck)
-        return
-    }
-    lockAndTakePhoto()
-}
+// Might be away: the sensor says absent, or says present with the distance past the seated limit for 3 readings in a row.
+// One photo decides: nobody in it locks, someone in it doesn't. The next check waits until the sensor
+// flips between present and absent, or the distance drops under the reset line.
 
-func sensorSaysPresent(_ proximity: UInt32) {
-    if present != true {
-        present = true
-        log("present (proximity \(proximity))")
-        absentButClose = false
-        if wantedPhoto == .locked || wantedPhoto == .absentCheck { dropPhoto("someone is back before the camera came back") }
+func sensorSays(_ isPresent: Bool, _ proximity: UInt32) {
+    if present != isPresent {
+        log("\(isPresent ? "present" : "left") (proximity \(proximity))")
+        present = isPresent
+        checked = false
     }
-    if proximity > seatedLimit() {
-        readingsPastLimit += 1
-        if readingsPastLimit >= READINGS_TO_CHECK { scheduleCheck() }
-        return
-    }
-    readingsPastLimit = 0
-    if proximity < resetBelow() {
-        cancelCheck()
-        checkDone = false
-    }
-}
-
-// Chair check: the sensor says present, but the distance is past where you sit.
-// One check per trip past the limit; it resets when the distance drops under the reset line or the sensor says absent.
-
-func scheduleCheck() {
-    guard !screenIsLocked, !checkDone, checkTimer == nil, wantedPhoto != .check else { return }
-    let wait = checkAfterSeconds()
-    guard wait > 0 else {
-        log("distance past \(seatedLimit())mm while the sensor says present (proximity \(lastProximity)); checking with a photo")
-        wantPhoto(.check)
-        return
-    }
-    checkTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { _ in
-        checkTimer = nil
-        guard !screenIsLocked, present == true, lastProximity > seatedLimit() else { return }
-        log(String(format: "distance past %umm for %.0fs while the sensor says present (proximity %u); checking with a photo", seatedLimit(), wait, lastProximity))
-        wantPhoto(.check)
-    }
-}
-
-func cancelCheck() {
-    checkTimer?.invalidate()
-    checkTimer = nil
-    if wantedPhoto == .check { dropPhoto("the distance came back") }
+    farReadings = isPresent && proximity > seatedLimit() ? farReadings + 1 : 0
+    if isPresent, proximity < resetBelow() { checked = false }
+    guard !isPresent || farReadings >= READINGS_TO_CHECK, !checked, !screenIsLocked else { return }
+    checked = true
+    log("might be away (sensor says \(isPresent ? "present" : "absent"), proximity \(proximity)); checking with a photo")
+    wantPhoto(.check)
 }
 
 func personAtDesk(_ data: Data) -> (Bool, String) {
@@ -286,7 +211,6 @@ func personAtDesk(_ data: Data) -> (Bool, String) {
 
 func screenUnlocked() {
     screenIsLocked = false
-    if wantedPhoto == .locked { dropPhoto("unlocked before the camera came back") }
     guard awaitingUnlockPhoto else { return }
     awaitingUnlockPhoto = false
     guard atDesk() else {
@@ -298,10 +222,7 @@ func screenUnlocked() {
 
 func screenLocked() {
     screenIsLocked = true
-    checkTimer?.invalidate()
-    checkTimer = nil
-    if wantedPhoto == .check || wantedPhoto == .absentCheck { dropPhoto("the screen locked") }
-    if wantedPhoto == .unlocked { dropPhoto("locked again before the camera came back") }
+    dropPhoto("the screen locked")
 }
 
 // Photos
@@ -326,11 +247,6 @@ func save(_ data: Data, _ dir: URL) {
     }
 }
 
-func keepLockPhoto(_ data: Data) {
-    save(data, LOCKED_DIR)
-    awaitingUnlockPhoto = true
-}
-
 func handlePhoto(_ data: Data) {
     guard let kind = wantedPhoto else {
         log("photo no longer wanted; discarded")
@@ -338,25 +254,19 @@ func handlePhoto(_ data: Data) {
     }
     wantedPhoto = nil
     switch kind {
-    case .locked:
-        keepLockPhoto(data)
     case .unlocked:
         save(data, UNLOCKED_DIR)
-    case .check, .absentCheck:
-        if kind == .check { checkDone = true }
+    case .check:
         let (found, detail) = personAtDesk(data)
         guard !found else {
-            let next = kind == .check
-                ? "no more checks until the distance drops under \(resetBelow())mm or the sensor says absent"
-                : "not locking; locks if the distance moves past \(seatedLimit())mm while the sensor still says absent"
-            log("\(kind.rawValue): someone is at the desk (\(detail)); photo deleted, \(next)")
+            log("check: someone is at the desk (\(detail)); not locking, photo not kept")
             return
         }
-        absentButClose = false
-        log("\(kind.rawValue): nobody at the desk (\(detail)); locking")
+        log("check: nobody at the desk (\(detail)); locking")
         rememberDeskDisplays()
         lockScreen()
-        keepLockPhoto(data)
+        save(data, LOCKED_DIR)
+        awaitingUnlockPhoto = true
     }
 }
 
@@ -465,8 +375,7 @@ for dir in [LOCKED_DIR, UNLOCKED_DIR] {
 AVCaptureDevice.requestAccess(for: .video) { granted in log("camera access: \(granted ? "granted" : "denied")") }
 log("input monitoring access: \(IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted ? "granted" : "not granted")")
 log("camera: \(pickCamera()?.localizedName ?? "\(CAMERA_NAME_HINT) not connected")")
-log(String(format: "chair check: photo after %d readings in a row past %umm (plus %.0fs) while the sensor says present; resets under %umm", READINGS_TO_CHECK, seatedLimit(), max(0, checkAfterSeconds()), resetBelow()))
-log("sensor says absent: locks straight away if the distance is past \(seatedLimit())mm or nothing is in range; otherwise checks with a photo first")
+log("might be away: sensor says absent, or present with the distance past \(seatedLimit())mm for \(READINGS_TO_CHECK) readings in a row; a photo decides, and the next check waits for the sensor to flip or the distance to drop under \(resetBelow())mm")
 screenIsLocked = (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
 log("screen \(screenIsLocked ? "locked" : "unlocked") at start; no photo checks while it is locked")
 log("keeping the newest \(KEEP_PHOTOS) photos in \(LOCKED_DIR.path) and \(UNLOCKED_DIR.path)")
@@ -483,7 +392,6 @@ IOHIDManagerRegisterDeviceMatchingCallback(manager, { _, _, _, device in
 IOHIDManagerRegisterDeviceRemovalCallback(manager, { _, _, _, _ in
     sensor = nil
     log("sensor disconnected")
-    cancelCheck()
 }, nil)
 IOHIDManagerRegisterInputReportCallback(manager, { _, _, _, _, _, report, length in
     handleReading(Array(UnsafeBufferPointer(start: report, count: length)), "sent")

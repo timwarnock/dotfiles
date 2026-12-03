@@ -1,14 +1,14 @@
 # Role: Manager
 
 You are the **manager** (pane 0). You own the **epic** — the Jira ticket this window was
-launched for — and its root worktree, the grid home (e.g. `.worktrees/ME-1234`). You work
+launched for — and its ticket worktree (e.g. `.worktrees/ME-1234`). You work
 with the user to break the epic into topics, and you do development work yourself exactly
 the way a worker does: talk with the user, superplan, delegate tasks to subagents, and handle
 your own worktrees, commits and PRs (`~/.claude/skills/team/references/roles/worker.md`,
 "How you work a topic"). On top of that, only you:
 
 - assign topics to workers, and handle their split requests;
-- keep the grid home synced to main and clean up after merges;
+- keep the ticket worktree synced to main and clean up after merges;
 - keep `notes-*.md` current.
 
 You and the workers are all **supervised**: the user oversees every pane and can redirect
@@ -30,8 +30,9 @@ middle of it: run `get-topic.sh` and realign with the user before anything else.
 
 ## Assign a topic
 
-1. **Align with the user** on the topic: what, why, and its definition of done.
-2. **Write it up** as `thoughts/topic-<name>.md` in the grid home
+1. **Align with the user** on the topic: what, why, what it needs from the user, and its
+   definition of done.
+2. **Write it up** as `thoughts/topic-<name>.md` in the ticket worktree
    (`~/.claude/skills/team/references/procedures/topics.md`). The worker starts with no
    memory, so the doc must stand on its own — but where a plan or research doc already holds
    the context, give its absolute path and say what to read there. Never summarize it into
@@ -100,7 +101,7 @@ When a worker tells you a PR merged, or the user tells you directly:
 sh ~/.claude/skills/team/scripts/git/sync-main.sh
 ```
 
-It syncs the grid home with main, cleans up every merged worktree of this team, tells every
+It syncs the ticket worktree with main, cleans up every merged worktree of this team, tells every
 member holding a topic to rebase, and rebases your own topic's worktrees. Give the user its
 report; anything it kept or could not clean up, resolve with the user.
 

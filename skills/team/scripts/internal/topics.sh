@@ -5,8 +5,8 @@
 #     prog=assign-topic
 #     . "$dir/../internal/topics.sh"
 #
-# It resolves the team state through state-dir.sh (exiting when this is not a team
-# workspace) and sets:
+# It resolves the team state through state-dir.sh (exiting when this is not the ticket
+# worktree or one of its PR worktrees) and sets:
 #   internal  this directory (the internal scripts)
 #   state     <home>/thoughts/.team
 #   thoughts  <home>/thoughts — where every topic doc lives, as topic-<name>.md

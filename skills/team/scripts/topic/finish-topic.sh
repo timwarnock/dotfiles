@@ -10,7 +10,8 @@
 #
 # The topic's state and its doc move into archive/<when>-<name>/ (topic.md, owner, origin,
 # worktrees, result) in one rename, so the topic leaves the open topics. A worker's finish
-# pokes the manager (pane 0) with one line; the manager finishing its own topic pokes nobody.
+# pokes the manager (pane 0) with one line; the manager finishing its own topic pokes nobody,
+# and neither does a worker in a window whose pane 0 carries no persona.
 # Any recorded worktree still on disk is listed so the user can decide about it — merged ones
 # are cleaned up by the manager's sync-main.sh.
 set -u
@@ -42,7 +43,12 @@ printf '%s\n' "$result" > "$target/result"
 
 if topic_own_pane; then
     topic_unbadge "$TMUX_PANE"
-    if ! topic_is_manager; then
+    # Pane 0 is a manager only when it carries a persona. A window that tmux-mining-team did
+    # not start can hold anything there (a shell, an unrelated session), and nothing may be
+    # typed into that.
+    manager=$(tmux list-panes -t "$TMUX_PANE" -F '#{pane_index} #{@persona}' 2>/dev/null \
+        | awk '$1 == 0 { print $2 }')
+    if ! topic_is_manager && [ -n "$manager" ]; then
         tag=""
         [ "$origin" = one-off ] && tag=" (one-off)"
         sh "$dir/../team/send-message.sh" manager "DONE$tag — topic $name: $summary" || true

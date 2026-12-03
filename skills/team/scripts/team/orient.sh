@@ -13,8 +13,8 @@
 #   -> linked worktree -> Implementation; otherwise Explore (git-worktree(1)).
 #
 # Topics: the open ones (held and waiting, from list-topics.sh). When the manager itself
-# holds a topic, its context was reset mid-topic: it recovers with get-topic.sh. Outside a
-# team workspace (no thoughts/ here) there are no topics; the rest still prints.
+# holds a topic, its context was reset mid-topic: it recovers with get-topic.sh. With no
+# thoughts/ here there are no topics; the rest still prints.
 #
 # Data emitted for the manager to render, in Explore mode: the sprint rows
 # (jira-sprint-tickets.sh) and worktree rows (get-worktrees.sh), both tab-separated
@@ -95,7 +95,7 @@ printf '\n## topics (render held and waiting as two short tables; finished ones:
 if [ "$team" = 1 ]; then
     sh "$dir/../topic/list-topics.sh"
 else
-    printf 'none — no thoughts/ here, so this is not a team workspace yet; no topics can be held\n'
+    printf 'none — no thoughts/ here, so no topics can be held\n'
 fi
 
 # ── Context docs in thoughts/ ────────────────────────────────────────────────

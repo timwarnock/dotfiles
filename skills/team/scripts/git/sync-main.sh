@@ -1,9 +1,9 @@
 #!/bin/sh
-# sync-main.sh — run after a PR merges: bring the grid home up to date with main, clean up
+# sync-main.sh — run after a PR merges: bring the ticket worktree up to date with main, clean up
 # every merged worktree of this team, and tell each member holding a topic to rebase.
 # Manager. Takes no arguments; it finds everything itself.
 #
-#   1. git-sync-latest.sh: fetch, prune, fast-forward local main, rebase the grid home's
+#   1. git-sync-latest.sh: fetch, prune, fast-forward local main, rebase the ticket worktree's
 #      branch onto origin/main. Failure stops everything (resolve it with the user).
 #   2. Every worktree under $TEAM_REPO/.worktrees/ that belongs to this team (its
 #      thoughts/TEAM_HOME names this home) and whose branch has a MERGED PR (per gh) is
@@ -14,7 +14,7 @@
 #   3. Every member holding a topic gets one message: main is synced, run
 #      rebase-worktrees.sh. When you hold a topic yourself, this script rebases yours.
 #
-# It runs from the grid home whatever directory it is started in, so it never removes the
+# It runs from the ticket worktree whatever directory it is started in, so it never removes the
 # directory it stands in. STDOUT is a short report; git and cleanup chatter go to stderr.
 set -u
 
@@ -30,7 +30,7 @@ repo=$(CDPATH= cd -- "$repo" && pwd -P) || { printf 'sync-main.sh: TEAM_REPO is 
 cd -- "$(dirname -- "$thoughts")" || exit 1
 tab=$(printf '\t')
 
-# 1. Sync the home with main.
+# 1. Sync the ticket worktree with main.
 sh "$dir/git-sync-latest.sh" || exit 1
 
 # 2. Clean up this team's merged worktrees. gh is the only reliable merge signal: a squash

@@ -3,7 +3,7 @@
 Superplanning turns a fuzzy body of work into a durable design document before
 any work is cut. You do it by interviewing the user relentlessly — one question
 at a time — until you and the user share a full understanding of the design. The
-output is `thoughts/plan-<subject>.md` in the grid home: the design, never the
+output is `thoughts/plan-<subject>.md` in the ticket worktree: the design, never the
 topic breakdown.
 
 Trigger: the user says "superplan `<subject>`."

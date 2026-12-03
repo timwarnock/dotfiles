@@ -1,14 +1,14 @@
 #!/bin/sh
 # git-sync-latest.sh — bring the local repo up to date after merges. It takes NO arguments: the repo comes from
-# $TEAM_REPO in ~/.claude/.env (loaded via internal/load-env.sh) and the grid home from
+# $TEAM_REPO in ~/.claude/.env (loaded via internal/load-env.sh) and the ticket worktree from
 # internal/state-dir.sh — nothing is hardcoded, nothing is passed.
 #
 # What it does, in order:
 #   1. fetch origin (fail-closed — nothing below is correct without a current origin/main)
 #   2. remote prune origin (drop remote-tracking refs for branches deleted on the remote)
 #   3. fast-forward the main checkout's local `main` to origin/main
-#   4. rebase the grid home's branch onto origin/main (only when the grid home is a
-#      worktree, not the main checkout)
+#   4. rebase the ticket worktree's branch onto origin/main (skipped on the main
+#      checkout in explore mode)
 #
 # Called by sync-main.sh after a PR merges. Not called directly by an LLM.
 # STDOUT is a one-line summary of what advanced; git progress and every warning go to stderr,
@@ -57,17 +57,17 @@ else
     fi
 fi
 
-# 4. Rebase the grid home's branch onto origin/main — but only when the grid home is a
-#    worktree rather than the main checkout. The grid home is resolved through the
-#    state-dir.sh chokepoint every team script uses. BEST-EFFORT: if state-dir.sh cannot resolve the home
-#    (e.g. run outside a team workspace) we skip this step entirely — main was still refreshed
+# 4. Rebase the ticket worktree's branch onto origin/main — skipped on the main
+#    checkout in explore mode. Like every team script, it finds the ticket worktree
+#    through state-dir.sh. BEST-EFFORT: if state-dir.sh cannot find it
+#    (e.g. run outside the ticket worktree and its PR worktrees) we skip this step entirely — main was still refreshed
 #    above. state-dir.sh's own directive is silenced here because skipping is expected, not an
 #    error.
 rebased_branch=""
 if state=$(sh "$internal/state-dir.sh" 2>/dev/null); then
     home=${state%/thoughts/.team}
-    # Compare git toplevels: only rebase when the home is a git work tree AND it is a
-    # different checkout than the main repo (i.e. a real worktree). When the home IS the main
+    # Compare git toplevels: only rebase when the ticket worktree is a git work tree AND it is a
+    # different checkout than the main repo (i.e. a real worktree). When the ticket worktree IS the main
     # checkout (explore mode) the toplevels match and there is nothing extra to rebase.
     repo_top=$(git -C "$repo" rev-parse --show-toplevel)
     home_top=$(git -C "$home" rev-parse --show-toplevel 2>/dev/null)
@@ -77,7 +77,7 @@ if state=$(sh "$internal/state-dir.sh" 2>/dev/null); then
         # not replay cleanly onto origin/main is a real conflict, not something to force past.
         git -C "$home" rebase origin/main 1>&2 || {
             git -C "$home" rebase --abort 1>&2
-            printf 'git-sync-latest.sh: the grid home branch will not rebase cleanly onto origin/main (uncommitted changes there, or conflicts) — resolve with the user before continuing.\n' >&2
+            printf 'git-sync-latest.sh: the branch of the ticket worktree will not rebase cleanly onto origin/main (uncommitted changes there, or conflicts) — resolve with the user before continuing.\n' >&2
             exit 1
         }
     fi

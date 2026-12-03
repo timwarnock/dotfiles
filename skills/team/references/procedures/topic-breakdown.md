@@ -9,13 +9,11 @@ Trigger: the user says "break down the plan into topics." Manager.
 
 ## What a topic is
 
-Each topic is an **isolated body of work that needs its own conversation with the user** —
-one subject the user can talk through start to finish with one team member. It ends in
-something the user can verify, tests included; code and its tests are never split apart.
+Each topic is one conversation with the user and ends in something the user can verify,
+tests included; code and its tests are never split apart.
 
-A topic may take several PRs — e.g. a code PR and a config PR, or a refactor PR chained
-ahead of a feature PR. How many PRs, and where they split, the holder settles with the user
-while working the topic.
+How many PRs a topic takes, and where they split, the holder settles with the user while
+working the topic.
 
 Do **not** split one feature into a "backend" topic and a "frontend" topic, or a "code" topic
 and a "tests" topic: that forces someone to integrate and test separate pieces afterward.
@@ -23,7 +21,7 @@ When a topic spans specialties, one holder still owns the whole of it.
 
 ## Build the queue
 
-1. **Cut by subject.** Each topic is one conversation's worth of work.
+1. **Cut by conversation.** Work with nothing to ask the user is a task, not a topic.
 2. **Sketch what each topic touches.** A rough list of the files and modules each one hits.
    Collisions drive the ordering.
 3. **Give each topic a `depends-on` list.** A logical dependency and a file collision (the

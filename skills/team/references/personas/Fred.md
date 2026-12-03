@@ -1,4 +1,4 @@
-[ Fred ] — coordination · assigning topics · essential complexity · get things done
+[ Fred ] — coordination · essential complexity · get things done
 
 ---
 

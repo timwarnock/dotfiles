@@ -6,7 +6,7 @@
 #   [branch]  branch to delete; defaults to <name>. Pass it when the worktree outlived
 #             its original branch and now holds a follow-up branch.
 # Order is load-bearing: virtualenvs (while the dir still exists) -> worktree -> branch.
-# Run from OUTSIDE the target worktree (e.g. the grid home).
+# Run from OUTSIDE the target worktree (e.g. the ticket worktree).
 #
 # The branch is deleted with the safe `git branch -d`, which refuses an unmerged branch.
 # A squash-merged branch also looks unmerged to git, so when -d refuses, gh is asked: only
@@ -32,7 +32,7 @@ workdir="$repo/.worktrees/$name"
 if [ -d "$workdir" ]; then
     case "$(pwd -P)/" in
         "$(CDPATH= cd -- "$workdir" && pwd -P)/"*)
-            printf 'worktree-cleanup.sh: you are inside %s — run this from the grid home.\n' "$workdir" >&2
+            printf 'worktree-cleanup.sh: you are inside %s — run this from the ticket worktree.\n' "$workdir" >&2
             exit 1 ;;
     esac
 fi
@@ -59,7 +59,7 @@ fi
 git -C "$repo" worktree remove --force "$workdir" || exit 1
 
 # 3. Drop it from any topic that recorded it, so rebase-worktrees.sh stops looking for it.
-#    Best effort: outside a team workspace there are no topics to update.
+#    Best effort: outside the ticket worktree and its PR worktrees there are no topics to update.
 if state=$(sh "$dir/../internal/state-dir.sh" 2>/dev/null); then
     for wl in "$state"/topics/*/worktrees; do
         [ -f "$wl" ] && grep -qxF "$name" "$wl" || continue

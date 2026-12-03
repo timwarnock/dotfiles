@@ -1,7 +1,7 @@
 # Git: worktrees, PRs, merges
 
 Whoever holds a topic — worker or manager — owns its git: worktrees, branches, commits,
-pushes, PRs and review replies. The manager also owns the grid home and the cleanup after
+pushes, PRs and review replies. The manager also owns the ticket worktree and the cleanup after
 merges. Every worktree lands at `$TEAM_REPO/.worktrees/<name>` on its own branch `<name>`
 (`$TEAM_REPO` comes from `~/.claude/.env`). Commit and PR conventions are the repo's own
 `CLAUDE.md`; follow it.
@@ -23,11 +23,10 @@ sh ~/.claude/skills/team/scripts/git/worktree-create.sh <name> [base-branch]
   branch only to stack on another in-flight branch.
 - It fetches origin first, prints the new worktree's path, and records the worktree under
   the topic you hold — that record is how `rebase-worktrees.sh` finds it later. Build there.
-- Run it from the grid home or any worktree of this team; it refuses outside a team
-  workspace.
-- A derived worktree's `thoughts/` holds only `TEAM_HOME`, the pointer back to the grid
-  home (and `BASE`, for a stacked branch). Topic docs, plans and research all live in the
-  grid home's `thoughts/`.
+- Run it from the ticket worktree or any worktree of this team; it refuses anywhere else.
+- A PR worktree's `thoughts/` holds only `TEAM_HOME`, the pointer back to the ticket
+  worktree (and `BASE`, for a stacked branch). Topic docs, plans and research all live in the
+  ticket worktree's `thoughts/`.
 
 ## PRs
 
@@ -55,7 +54,7 @@ sh ~/.claude/skills/team/scripts/git/worktree-create.sh <name> [base-branch]
   (`send-message.sh manager "PR #<number> (branch <branch>) merged"`). The manager is the
   one who cleans up.
 - **The manager:** on a merge (from a worker, or the user), run `sync-main.sh`. It syncs the
-  grid home with main, removes every merged worktree of this team (merges are confirmed
+  ticket worktree with main, removes every merged worktree of this team (merges are confirmed
   through `gh`, so squash merges count), and messages every member holding a topic. It keeps
   any merged worktree with uncommitted changes, or with commits the PR did not merge, for
   the user to decide.
@@ -74,15 +73,15 @@ the real thing on a normal branch. Tear the spike down by hand:
 sh ~/.claude/skills/team/scripts/git/worktree-cleanup.sh <name> [branch]
 ```
 
-Run it from outside the worktree (e.g. the grid home). It removes any virtualenv, the
+Run it from outside the worktree (e.g. the ticket worktree). It removes any virtualenv, the
 worktree, and the branch — but keeps a branch that git sees as unmerged unless its tip is
 exactly the head of a merged PR; delete that by hand only when the user means to discard the
 work.
 
 ## The launcher — `tmux-mining-team` (user-run)
 
-`tmux-mining-team <TICKET>` opens a tmux window with the agent grid on the ticket's worktree
-(the grid home), creating the worktree when it does not exist yet and saving the ticket as
+`tmux-mining-team <TICKET>` opens a tmux window with the agent grid on the ticket worktree,
+creating the worktree when it does not exist yet and saving the ticket as
 its starting context. With no ticket it opens the main checkout in explore mode. Append
 `max` for max effort; `tmux-mining-team refresh` restarts the agent panes of the current
 window. **The user runs it** — an agent runs it only when the user asks.

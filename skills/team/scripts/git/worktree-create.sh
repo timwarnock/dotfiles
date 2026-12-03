@@ -9,11 +9,11 @@
 #   [base-branch] branch to fork from; defaults to origin/main. Pass one only for the rare
 #                 stacked case (branch off another in-flight branch).
 #
-# Run it from the grid home or any worktree of this team; it refuses outside a team
-# workspace. It fetches origin first (fail-closed) so the branch forks from current code; it
-# never touches the grid home's branch — syncing that is the manager's sync-main.sh. The new
-# worktree's thoughts/TEAM_HOME records the grid home, so every team script run inside it
-# resolves the same team state; topic docs, plans and research stay in the grid home. A
+# Run it from the ticket worktree or any worktree of this team; it refuses anywhere
+# else. It fetches origin first (fail-closed) so the branch forks from current code; it
+# never touches the ticket worktree's branch — syncing that is the manager's sync-main.sh. The new
+# worktree's thoughts/TEAM_HOME records the ticket worktree, so every team script run inside it
+# resolves the same team state; topic docs, plans and research stay in the ticket worktree. A
 # stacked worktree's thoughts/BASE records its base branch, so rebase-worktrees.sh leaves it
 # for the user. Recording the worktree under your topic is what lets rebase-worktrees.sh find
 # it after main moves; a member holding no topic creates an unrecorded worktree.

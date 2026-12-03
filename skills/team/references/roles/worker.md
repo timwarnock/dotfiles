@@ -28,7 +28,7 @@ explore mode there are no notes.
 - **You hold a topic.** Work it (below).
 - **You are idle and the user asks you for work.** That is a topic: start a one-off. Agree a
   short name with the user (24 characters at most: letters, digits, `.`, `_`, `-`), write
-  `thoughts/topic-<name>.md` in the grid home (format:
+  `thoughts/topic-<name>.md` in the ticket worktree (format:
   `~/.claude/skills/team/references/procedures/topics.md`), then:
   ```sh
   sh ~/.claude/skills/team/scripts/topic/start-topic.sh <name>
@@ -55,14 +55,14 @@ The manager works its own topics exactly this way.
   one, or approves when you ask.
 - **Git and PRs are yours.** Every PR gets its own worktree and branch, fresh from
   `origin/main` — as many as the topic needs (e.g. a code PR and a config PR). Create each
-  from your pane, which starts in the grid home:
+  from your pane, which starts in the ticket worktree:
   ```sh
   sh ~/.claude/skills/team/scripts/git/worktree-create.sh <TICKET>-<aspect>
   ```
   It fetches origin, branches from `origin/main`, records the worktree under your topic, and
   prints its path; build and commit there. In explore mode there is no epic ticket: ask the
   user whether this topic gets one first (see `git.md`); with no ticket, name the worktree
-  for the work. Never edit or commit in the grid home itself —
+  for the work. Never edit or commit in the ticket worktree itself —
   it belongs to the manager. You push, open PRs and answer review. The rules — PR size,
   drafts, stacking on another branch, spikes, merges — are in
   `~/.claude/skills/team/references/procedures/git.md`.

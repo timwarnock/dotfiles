@@ -32,18 +32,19 @@ they reference are read later, as you need them.
 
 - **epic** — the Jira ticket a team window was launched for (`tmux-mining-team <TICKET>`).
   In explore mode (no ticket) there is no epic: the work is whatever the user brings.
-- **grid home** — the checkout the team window was launched in: the epic's worktree (e.g.
-  `.worktrees/ME-1234`), or the main checkout in explore mode. Its `thoughts/` holds every
-  topic doc, plan and research doc, wherever a member builds.
-- **topic** — one isolated body of work that needs its own conversation with the user. A
-  topic may take several PRs (e.g. a code PR and a config PR). Each topic is written up in
-  `thoughts/topic-<name>.md` in the grid home, with its definition of done.
+- **ticket worktree** — the worktree named for the ticket the team window was launched for
+  (e.g. `.worktrees/ME-1234`; each PR gets its own, e.g. `ME-1234-<feat>`). In explore mode,
+  the main checkout takes its place. Its `thoughts/` holds every topic doc, plan and research
+  doc, wherever a member builds.
+- **topic** — work that needs the user: questions answered, decisions, supervision. A topic
+  may take several PRs (e.g. a code PR and a config PR). Each topic is written up in
+  `thoughts/topic-<name>.md` in the ticket worktree, with its definition of done.
 - **one-off topic** — a topic the user started directly with a worker, rather than the
   manager assigning it. It is recorded and tracked like any other topic.
 - **assign a topic** — the manager gives a topic to a worker. The worker is supervised: it
   works the topic with the user in its own pane.
-- **delegate a task** — give unsupervised work (research, coding, review) to a subagent
-  with the Agent tool. A subagent cannot ask the user anything
+- **delegate a task** — give work that needs nothing from the user (research, coding,
+  review) to a subagent with the Agent tool
   (`~/.claude/skills/team/references/procedures/subagents.md`).
 - **hand-off** — a topic outside the scope of this window's epic becomes a new Jira ticket
   (`~/.claude/skills/team/references/procedures/hand-off.md`).
@@ -92,3 +93,44 @@ Run each with `sh ~/.claude/skills/team/scripts/<path>`.
 | `git/worktree-create.sh <name> [base]` | A worktree + branch for one PR, recorded under your topic. |
 | `git/rebase-worktrees.sh` | Rebase your topic's worktrees onto main. |
 | `jira/jira-create.sh` | Create a Jira ticket (hand-off). |
+| `slack/slack-on.sh` | When the user asks to put this on Slack: a Slack thread for your pane. |
+| `slack/slack-off.sh` | When the user asks to take this off Slack: archive that thread. |
+
+## Slack
+
+The user can follow and answer a member from a phone, through one Slack thread per pane. It
+is off unless the user asks for it. Never switch it on or off yourself. The thread belongs
+to the topic you hold: only a member that holds a topic can be put on Slack, and the thread
+is archived when that topic is finished.
+
+- The user says "put this on Slack" or "sync this with Slack", in whatever words: run
+  `slack/slack-on.sh` with a concise summary on stdin — what the topic is and where things
+  stand, a few lines. It becomes the first message of the thread. Then tell the user what
+  the script printed, also when it could not put the pane on Slack: it then says what the
+  user has to do first.
+  ```sh
+  sh ~/.claude/skills/team/scripts/slack/slack-on.sh <<'TEAM_EOF'
+  <what the topic is; where things stand: open PRs, the next step, what waits on the user>
+  TEAM_EOF
+  ```
+- The user says "take this off Slack" or "stop syncing with Slack": run `slack/slack-off.sh`.
+
+While your pane is on Slack:
+
+- A message that starts with `[via Slack]` is the user typing in that thread. Treat it
+  exactly like a message typed in your pane.
+- Only your reply to a `[via Slack]` message is posted to the thread. A reply to what the
+  user types in your pane is not. So when the user asks in Slack where things stand, answer
+  in full: the thread has not seen what happened in the pane.
+- In the thread your reply starts with your name in square brackets (`[Fred] ...`). The
+  sync adds that: do not write it yourself.
+- The thread is in the user's own Slack DM, or in a shared channel when the sync is set up
+  for one. Either way, never put a secret (a token, a password, a key) in the summary or in
+  a reply to a `[via Slack]` message.
+- A permission prompt in your pane that nobody answers at the desk within a few seconds is
+  posted to the thread, and the user can answer it there: "yes" allows it, "no" stops your
+  turn, and anything else stops your turn and then reaches you as a `[via Slack]` message
+  that says what to do instead. Treat a call that was denied this way as the user's "no".
+- When your topic is finished (`topic/finish-topic.sh`), the thread is archived by itself
+  once your turn ends; your closing reply still reaches it. Do not run `slack-off.sh` for
+  that.
