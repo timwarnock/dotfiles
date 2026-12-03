@@ -34,6 +34,7 @@ let READINGS_TO_CHECK = 3
 let RESET_BELOW_KEY = "resetBelowMillimeters"
 let DEFAULT_RESET_BELOW: UInt32 = 800
 let LOG_READINGS_KEY = "logReadings"
+let LOG_MAX_BYTES = 500_000
 
 enum PhotoKind: String {
     case check = "check"
@@ -62,6 +63,23 @@ func stamp(_ format: String) -> String {
 
 func log(_ message: String) {
     print("\(stamp("yyyy-MM-dd HH:mm:ss")) \(message)")
+}
+
+// launchd sends stdout and stderr to the log file. Past LOG_MAX_BYTES, keep the newest half, cut at a line.
+func trimLog() {
+    fflush(stdout)
+    var info = stat()
+    guard fstat(STDOUT_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > LOG_MAX_BYTES else { return }
+    var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+    guard fcntl(STDOUT_FILENO, F_GETPATH, &path) != -1,
+          let data = FileManager.default.contents(atPath: String(cString: path)) else { return }
+    let tail = data.suffix(LOG_MAX_BYTES / 2)
+    let kept = tail.firstIndex(of: UInt8(ascii: "\n")).map { tail[($0 + 1)...] } ?? tail
+    ftruncate(STDOUT_FILENO, 0)
+    lseek(STDOUT_FILENO, 0, SEEK_SET)
+    kept.withUnsafeBytes { _ = write(STDOUT_FILENO, $0.baseAddress, $0.count) }
+    lseek(STDERR_FILENO, 0, SEEK_END)
+    log("log trimmed: kept the newest \(kept.count) bytes")
 }
 
 func hex(_ result: IOReturn) -> String {
@@ -417,5 +435,8 @@ DistributedNotificationCenter.default().addObserver(forName: Notification.Name("
     screenUnlocked()
 }
 
-Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in checkForStall() }
+Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+    checkForStall()
+    trimLog()
+}
 RunLoop.main.run()

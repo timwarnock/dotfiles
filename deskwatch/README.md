@@ -20,7 +20,7 @@ First time only: System Settings → Privacy & Security, turn on DeskWatch under
 
 ## Use
 
-- Log: `~/Library/Logs/DeskWatch.log`
+- Log: `~/Library/Logs/DeskWatch.log`. Past 500 KB, DeskWatch keeps only the newest half.
 - Restart: `launchctl kickstart -k gui/$(id -u)/local.deskwatch`
 - Stop until next login: `launchctl bootout gui/$(id -u)/local.deskwatch`
 - Remove: stop it, then delete `~/Library/LaunchAgents/local.deskwatch.plist` and `~/Applications/DeskWatch.app`
