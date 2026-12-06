@@ -317,13 +317,13 @@ if [ "$TERM" = "screen" -o "$TERM" = "screen-256color" -o "$TERM" = "tmux-256col
 		*\033]0*);;
 		"true"|"bash")
             if [ ${#HPWD} -ge 20 ]; then HPWD='..'${HPWD:${#HPWD}-17:${#HPWD}}; fi
-			printf '\ek%s\e\\' "$HPWD:"
+			printf '\ek%s\e\\' "$HPWD:" >/dev/tty 2>/dev/null || true
 			;;
 		*)
             if [ ${#HPWD} -gt 9 ]; then HPWD='..'${HPWD:${#HPWD}-7:${#HPWD}}; fi
             ## $HPWD="$HPWD:${BASH_COMMAND:0:20}"
             ## if [ ${#HPWD} -gt 20 ]; then HPWD=${HPWD:${#HPWD}-18:${#HPWD}}; fi
-			printf '\ek%s\e\\' "$HPWD:${BASH_COMMAND:0:20}"
+			printf '\ek%s\e\\' "$HPWD:${BASH_COMMAND:0:20}" >/dev/tty 2>/dev/null || true
 			;;
 	  esac
 	}
