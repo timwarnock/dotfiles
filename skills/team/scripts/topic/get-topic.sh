@@ -21,7 +21,7 @@ name=$(topic_held_by "$me") || {
 origin=$(head -n 1 "$state/topics/$name/origin" 2>/dev/null)
 doc=$(topic_doc "$name")
 topic_own_pane && topic_badge "$TMUX_PANE" "$name" "${origin:-assigned}"
-# slack/slack-on.sh keeps the topic's Slack thread in topics/<name>/slack.
+# slack/slack-on.sh and slack/slack-join.sh keep the topic's Slack thread in topics/<name>/slack.
 if topic_own_pane && [ -s "$state/topics/$name/slack" ]; then
     python3 "$dir/../slack/slacksync.py" rejoin "$TMUX_PANE" "$state/topics/$name/slack" || true
 fi

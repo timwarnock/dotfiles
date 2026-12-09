@@ -10,6 +10,9 @@ team skill's scripts/internal/load-env.sh sources ($TEAM_ENV_FILE names another 
   TEAM_SLACK_KEEP_PREFIX     an owner reply starting with this stays in Slack (default ".")
   TEAM_SLACK_SEPARATOR       what the hourglass reply turns into (default :robot_face:)
   TEAM_SLACK_UNREAD          false: replies are not made to show as unread (chrome route)
+  TEAM_SLACK_QUIET           a shared thread: a Slack user id, a blank, and how a message of
+                             that user starts that a member is not told of and is not shown
+                             (another agent's progress notes), in quotes: 'U0123ABCD > ['
   TEAM_SLACK_EMOJI_WORKING, TEAM_SLACK_EMOJI_WAITING, TEAM_SLACK_EMOJI_ARCHIVED
                              the status emoji on a thread's top message
 That file is shell: the team's scripts source it. Here its lines are only read, never run,
@@ -85,6 +88,9 @@ def config():
     for key in ("via", "keep_prefix", "separator"):
         if "TEAM_SLACK_" + key.upper() in env:
             cfg[key] = env["TEAM_SLACK_" + key.upper()]
+    quiet = env.get("TEAM_SLACK_QUIET", "").split(None, 1)
+    if len(quiet) == 2 and USER_ID.match(quiet[0]):
+        cfg["quiet"] = quiet
     if "TEAM_SLACK_UNREAD" in env:
         cfg["unread"] = env["TEAM_SLACK_UNREAD"].lower() not in OFF
     for status in cfg["emoji"]:
@@ -94,6 +100,15 @@ def config():
     return cfg
 
 
+def stopped():
+    """True while the owner has switched the sync off: from `slacksync.py stop` until
+    `slacksync.py start`. See "Off and on" at the top of slacksync.py. What says so is a
+    file among the working files."""
+    return os.path.exists(os.path.join(STATE, "stopped"))
+
+
+SWITCHED_OFF = ("the Slack sync is switched off (slacksync.py stop): switch it on again with "
+                "slacksync.py start")
 NO_OWNER = "no owner is set: TEAM_SLACK_OWNER in %s must be a Slack user id"
 
 

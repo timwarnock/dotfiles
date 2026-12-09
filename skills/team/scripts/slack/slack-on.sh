@@ -10,7 +10,8 @@
 # the pane are not posted. The thread is in the user's own Slack DM, or in a shared channel
 # when the sync is set up for one (TEAM_SLACK_VIA in ~/.claude/.env). It refuses a
 # pane without a persona, a member that holds no topic (the thread belongs to the topic and
-# is archived when the topic is finished), and an empty summary.
+# is archived when the topic is finished), an empty summary, and a pane that follows a shared
+# thread (slack-join.sh): one pane, one thread.
 #
 # The thread outlives this pane: the link is also written to topics/<topic>/slack in the
 # team's state folder, and topic/get-topic.sh puts the member that holds the topic back on

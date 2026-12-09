@@ -21,6 +21,9 @@ Safeguards:
   - only the Slack methods in ALLOWED can be called
   - a session that belongs to somebody other than the owner is never used
   - a thread read returns only the fields the sync needs from each message
+  - while the sync is switched off (slacksync.py stop) nothing is called, Chrome is not
+    started, and no tab is opened or closed: Chrome can be quit and stays quit. Only this
+    file, run by hand, still does its steps then
 """
 import base64
 import fcntl
@@ -47,7 +50,9 @@ RETRY_START = 600  # seconds before a failed start of Chrome is tried again
 
 ALLOWED = ("auth.test", "conversations.open", "conversations.replies",
            "subscriptions.thread.mark",
-           "chat.postMessage", "chat.update")
+           "chat.postMessage", "chat.update",
+           # a shared thread: the names of the people who write there, and file uploads
+           "users.info", "files.getUploadURLExternal", "files.completeUploadExternal")
 # Slack's answers that mean the stored session is dead, not that the call was wrong.
 SIGNED_OUT = ("invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive")
 NO_SESSION = "no_session"  # the page holds no session at all: a sign-in page
@@ -78,7 +83,9 @@ API_JS = r"""(async (method, params) => {
     if (Array.isArray(d.messages))
       d.messages = d.messages.map(m => ({ts: m.ts, user: m.user, bot_id: m.bot_id,
         subtype: m.subtype, text: m.text, client_msg_id: m.client_msg_id,
-        last_read: m.last_read}));
+        last_read: m.last_read, thread_ts: m.thread_ts, latest_reply: m.latest_reply,
+        bot_name: (m.bot_profile && m.bot_profile.name) || m.username,
+        files: Array.isArray(m.files) ? m.files.map(f => ({name: f.name})) : undefined}));
     return d;
   } catch (e) {
     return {ok: false, error: "fetch_failed (" + e.name + ")"};
@@ -318,6 +325,8 @@ def establish_auth(owner=None, browser=None, force=False):
 
     Returns (tab, problem): the tab to use and None, or None and what the user has to do.
     One process at a time runs this, so two of them never both start Chrome or open a tab."""
+    if settings.stopped() and not force:
+        return None, settings.SWITCHED_OFF
     b = browser or Browser()
     with open(settings.state_file("chrome.lock"), "a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -386,6 +395,8 @@ def api(method, params, owner=None, browser=None):
     does establish_auth() run, once, before the call is tried again."""
     if method not in ALLOWED:
         return {"ok": False, "error": "chrome: the method %s is not allowed" % method}
+    if settings.stopped():
+        return {"ok": False, "error": "chrome: " + settings.SWITCHED_OFF}
     b = browser or Browser()
     d = None
     for attempt in range(3):
