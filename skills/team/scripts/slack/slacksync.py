@@ -1023,7 +1023,11 @@ def poll(interval):
     lock.flush()
     log("poll started, interval", interval)
     bot = {}  # holds the bot's own Slack user id once a pane on the bot route needed it
+    docked = 0.0  # when the automation Chrome was last sent its Dock icon: see chrome.dock_icon()
     while True:
+        if time.time() - docked >= DOCK_EVERY:
+            docked = time.time()
+            chrome.dock_icon()
         try:
             poll_once(cfg["owner"], cfg["keep_prefix"], bot)
         except Exception as e:  # a round that fails must not end the watcher
@@ -1058,6 +1062,7 @@ def poll_once(owner, keep_prefix, bot):
 # -------------------------------------------------------------- watcher
 
 WATCHER_CMD = [sys.executable, os.path.abspath(__file__), "poll", "5"]
+DOCK_EVERY = 600  # seconds between two times the watcher sends the automation Chrome its Dock icon
 
 
 def watcher_running():

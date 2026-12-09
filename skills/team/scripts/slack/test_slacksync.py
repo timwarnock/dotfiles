@@ -44,6 +44,11 @@ def configure(**values):
 configure(owner="UOWNER", channel="C9", via="bot")
 s.chrome.WAIT = 0          # no waiting for a tab to load
 s.chrome.RETRY_START = 600
+# The Dock icon of the automation Chrome: the real Chrome is never sent one. `dock_asks` counts
+# how often the program wanted to send it; the tests of dock_icon() itself use a stand-in.
+dock_asks = []
+real_dock_icon = s.chrome.dock_icon
+s.chrome.dock_icon = lambda *a, **k: dock_asks.append(1) or True
 SKILL_PERSONAS = s.PERSONA_DIR  # where the program looks when nothing stands in for it
 s.PERSONA_DIR = os.path.join(TMP, "personas")
 os.mkdir(s.PERSONA_DIR)
@@ -1476,6 +1481,7 @@ class FakeBrowser:
         self.new_tab = new_tab or {"url": "https://slack.com/signin", "session": "none"}
         self.started = self.opened = 0
         self.closed, self.ran = [], []
+        self.docked, self.docks = [], True  # the pictures it was sent; False: it refuses them
 
     def up(self):
         return self.running
@@ -1498,6 +1504,11 @@ class FakeBrowser:
     def close(self, tab_id):
         self.closed.append(tab_id)
         self.list = [t for t in self.list if t["id"] != tab_id]
+
+    def dock(self, png):
+        if not self.docks:
+            raise RuntimeError("Browser.setDockTile failed")
+        self.docked.append(png)
 
     def run(self, tab, method, params):
         self.ran.append((tab["id"], method))
@@ -1620,6 +1631,43 @@ check("a call while Chrome is closed starts it and then goes through",
 b = fresh([{"id": "t1", "url": SLACK}], limited=1)
 d = c.api("chat.update", {"channel": "D1", "ts": "1.0", "text": "x"}, "UOWNER", b)
 check("a call that Slack rate-limits is tried again", d["ok"] and len(b.ran) == 2)
+
+# The automation Chrome is the same application as the user's own Chrome, so both show the
+# same icon in the Dock. The sync sends its Chrome a picture of its own to show there.
+c.dock_icon = real_dock_icon
+real_icon_file = c.DOCK_ICON
+check("the picture for the Dock is a PNG file in the team skill's references/assets folder",
+      os.path.dirname(real_icon_file) == os.path.normpath(os.path.join(HERE, "..", "..", "references", "assets"))
+      and open(real_icon_file, "rb").read(8) == b"\x89PNG\r\n\x1a\n")
+c.DOCK_ICON = os.path.join(TMP, "dock.png")
+with open(c.DOCK_ICON, "wb") as f:
+    f.write(b"\x89PNG a picture")
+b = fresh(running=False, restored=[{"id": "t1", "url": SLACK}])
+tab, problem = c.establish_auth("UOWNER", b)
+check("a Chrome that the sync starts is sent the picture for its Dock icon, once",
+      tab and b.started == 1 and b.docked == [b"\x89PNG a picture"])
+b = fresh([{"id": "t1", "url": SLACK}])
+c.establish_auth("UOWNER", b)
+check("a Chrome that already runs is not sent it on every sign-in check", b.docked == [])
+c.establish_auth("UOWNER", b, force=True)
+check("run by hand (force), a Chrome that already runs is sent it", b.docked == [b"\x89PNG a picture"])
+b = fresh(running=False)
+check("a Chrome that does not run is not started for its Dock icon",
+      c.dock_icon(b) is False and did(b) == (0, 0, []) and b.docked == [])
+b = fresh(running=False, restored=[{"id": "t1", "url": SLACK}])
+b.docks = False
+before = lines_logged("Dock icon")
+tab, problem = c.establish_auth("UOWNER", b)
+check("a Chrome that refuses the picture is used all the same, and the log says so",
+      tab and tab["id"] == "t1" and problem is None and lines_logged("Dock icon") == before + 1)
+os.remove(c.DOCK_ICON)
+b = fresh(running=False, restored=[{"id": "t1", "url": SLACK}])
+before = lines_logged("Dock icon")
+tab, problem = c.establish_auth("UOWNER", b)
+check("without the picture file nothing is sent and nothing is wrong",
+      tab and b.docked == [] and lines_logged("Dock icon") == before)
+c.DOCK_ICON = real_icon_file
+c.dock_icon = lambda *a, **k: dock_asks.append(1) or True
 
 check("values are sent to Slack as text", [c.form_value(v) for v in (200, True, "a", {"k": 1})]
       == ["200", "true", "a", '{"k": 1}'])
@@ -2530,6 +2578,7 @@ def bad_round(*a):
     raise KeyboardInterrupt  # ends this test's watcher
 
 
+del dock_asks[:]
 real_once, s.poll_once = s.poll_once, bad_round
 try:
     s.poll(0)
@@ -2539,6 +2588,51 @@ s.poll_once = real_once
 check("a round of the watcher that fails does not end the watcher: the failure is logged "
       "and the next round runs", len(rounds) == 2 and lines_logged("a round that fails") == 1)
 check("that watcher let go of its lock", watcher_is(False))
+check("the watcher asks for its Chrome's Dock icon when it starts, not on every round",
+      len(rounds) == 2 and len(dock_asks) == 1)
+
+
+class Clock:
+    """Stands in for the clock the watcher reads: each pause between two rounds takes `step`
+    seconds on it."""
+
+    def __init__(self, step):
+        self.now, self.step = time.time(), step
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += self.step
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+def watch_rounds(n, step):
+    """Run the watcher for n rounds and return how often it asked for the Dock icon."""
+    left = [n]
+
+    def one_round(*a):
+        left[0] -= 1
+        if not left[0]:
+            raise KeyboardInterrupt  # ends this test's watcher
+
+    del dock_asks[:]
+    real_once, s.poll_once, s.time = s.poll_once, one_round, Clock(step)
+    try:
+        s.poll(0)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        s.poll_once, s.time = real_once, time
+    return len(dock_asks)
+
+
+check("four rounds of the watcher a few seconds apart: one ask", watch_rounds(4, 5) == 1)
+check("the watcher asks again once ten minutes have passed, so a Chrome that somebody else "
+      "started gets the icon too", watch_rounds(4, 400) == 2)
+check("that watcher let go of its lock too", watcher_is(False))
 
 # ================================================== working files stay out of the program's folder
 check("the program made its working folder itself, readable by the user only, and its log is there",

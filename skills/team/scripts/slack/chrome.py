@@ -17,6 +17,14 @@ That runs establish_auth(), which does these steps in order:
   4. A tab on a sign-in page is left alone: the user may be signing in there.
   5. Only when no Slack tab is left: open a new one. The user signs in there by hand.
 
+The Dock icon (macOS). The automation Chrome is the same application as the user's own
+Chrome, so the Dock shows two icons that look alike. dock_icon() sends the automation Chrome
+a picture of its own to show there: the file DOCK_ICON, in the team skill's
+references/assets folder. The picture holds until that Chrome quits. So it is sent to a
+Chrome that establish_auth() has just started, whenever this file is run by hand, and by the
+watcher of slacksync.py every ten minutes, which covers a Chrome that somebody else started.
+Without the picture file nothing is sent.
+
 Safeguards:
   - only the Slack methods in ALLOWED can be called
   - a session that belongs to somebody other than the owner is never used
@@ -47,6 +55,9 @@ APP = "https://app.slack.com/client"
 WAIT = 20          # seconds to wait for a newly opened Slack tab to load
 START_WAIT = 15    # seconds to wait for a newly started Chrome to answer
 RETRY_START = 600  # seconds before a failed start of Chrome is tried again
+DOCK_ICON = os.path.normpath(os.path.join(  # the picture the automation Chrome shows in the Dock
+    os.path.dirname(os.path.abspath(__file__)), "..", "..", "references", "assets",
+    "sync-chrome-dock-icon.png"))
 
 ALLOWED = ("auth.test", "conversations.open", "conversations.replies",
            "subscriptions.thread.mark",
@@ -229,6 +240,16 @@ class Browser:
             time.sleep(1)
         return self.up()
 
+    def dock(self, png):
+        """Show the picture `png` as this Chrome's icon in the Dock (macOS), until this
+        Chrome quits. The DevTools command for it is marked experimental (seen working
+        2026-12-09, Chrome 159). Its other parameter, a badge text, did not show in the Dock."""
+        s = Session(json.loads(self._get("/json/version"))["webSocketDebuggerUrl"], timeout=10)
+        try:
+            s.call("Browser.setDockTile", {"image": base64.b64encode(png).decode()})
+        finally:
+            s.close()
+
     def tabs(self):
         return [{"id": t["id"], "url": t.get("url", ""), "ws": t.get("webSocketDebuggerUrl")}
                 for t in json.loads(self._get("/json/list")) if t.get("type") == "page"]
@@ -316,6 +337,33 @@ def survey(b, owner=None, opened=None):
     return None, dead, waiting, problem
 
 
+_dock_said = [None]  # what this process logged last about the Dock icon: said once, not every time
+
+
+def dock_icon(browser=None):
+    """Send the automation Chrome its own picture for the Dock: see "The Dock icon" at the
+    top. A Chrome that does not run is not started for it. True when Chrome took the picture.
+    Never raises; what happened is logged once, and again only when it changes."""
+    try:
+        with open(DOCK_ICON, "rb") as f:
+            png = f.read()
+    except OSError:
+        return False  # no picture: the automation Chrome keeps Chrome's icon
+    b = browser or Browser()
+    try:
+        if not b.up():
+            return False
+        b.dock(png)
+        took, said = True, "chrome: the automation Chrome shows its own Dock icon"
+    except Exception as e:
+        took, said = False, ("chrome: the Dock icon of the automation Chrome could not be set (%s)"
+                             % e.__class__.__name__)
+    if _dock_said[0] != said:
+        _dock_said[0] = said
+        log(said)
+    return took
+
+
 SIGN_IN = ("sign in to Slack in the automation Chrome: a Slack tab is open there and waits "
            "for you")
 
@@ -331,6 +379,7 @@ def establish_auth(owner=None, browser=None, force=False):
     with open(settings.state_file("chrome.lock"), "a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = _state()
+        started = False
         if not b.up():
             if not force and time.time() - state.get("start_failed", 0) < RETRY_START:
                 return None, "the automation Chrome is not running and could not be started"
@@ -340,8 +389,11 @@ def establish_auth(owner=None, browser=None, force=False):
                 _save(state)
                 log("chrome: the automation Chrome did not come up")
                 return None, "the automation Chrome is not running and could not be started"
+            started = True
         if state.pop("start_failed", None):
             _save(state)
+        if started or force:  # a new Chrome has Chrome's icon; by hand: send it in any case
+            dock_icon(b)
         tab, dead, waiting, problem = survey(b, owner, state.get("opened"))
         for t in dead:
             log("chrome: closing a signed-out Slack tab")
