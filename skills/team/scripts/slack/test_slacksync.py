@@ -886,6 +886,32 @@ check("the robot face is what TEAM_SLACK_SEPARATOR says, above the reply and aft
       == [":butter_robot: :butter_robot:"])
 configure(owner="UOWNER", channel="C9")
 
+# The owner's message is typed only onto an empty input line. While the user's unfinished text
+# stands there it waits, and every later message behind it: typed then, it would be added to
+# that text and sent with it.
+WAITS = "waits: unfinished text stands on the pane's input line"
+draft = ["half a prompt"]
+real_typed = s.typed
+s.typed = lambda p: draft[0]
+logged = lines_logged(WAITS)
+deliver("500.000017", "first from the phone", "500.000980")
+msgs.append({"ts": "500.000018", "user": "UOWNER", "text": "second from the phone",
+             "client_msg_id": "c500.000018"})
+s.handle(s.linked_panes()[0], "UOWNER", None)
+check("while the user's unfinished text stands on the input line the owner's messages are not "
+      "typed: nothing is written to the thread, they stay unseen, and it is logged once",
+      injected == [] and [m for m, p in calls if m.startswith("chat.")] == []
+      and s.pane_opt(pane, "@slack_seen") == "500.000016" and pending() == ""
+      and lines_logged(WAITS) == logged + 1)
+draft[0] = ""
+s.handle(s.linked_panes()[0], "UOWNER", None)
+check("once the input line is empty they are typed, in the order they were written, with the "
+      "hourglass under the newest",
+      injected == ["first from the phone", "second from the phone"]
+      and s.pane_opt(pane, "@slack_seen") == "500.000018" and HOURGLASS in hourglasses()
+      and pending() != "")
+s.typed = real_typed
+
 s.set_opt(pane, "@slack_pending", "500.000999")
 s.unlink(pane)
 check("unlinking a pane forgets its hourglass", pending() == "")
@@ -1183,6 +1209,27 @@ check("anything else denies it, stops the turn, and once the prompt is gone is t
       and pending() == "800.000041" and posted() == [])
 run_hook({"hook_event_name": "UserPromptSubmit", "prompt": "[via Slack] use the staging bucket instead"})
 run_hook({"hook_event_name": "Stop", "last_assistant_message": "Used staging."})
+
+t = prompt_opens(ts="800.000045")
+taken_to_thread()
+calls.clear()
+draft[0] = "typed at the desk before the prompt opened"
+s.typed = lambda p: draft[0]
+owner_says("800.000050", "use the other bucket", placeholder_ts="800.000051")
+t.join(10)
+check("words that answer a prompt deny it and stop the turn, and then wait like any other "
+      "message while the user's unfinished text stands on the input line",
+      decided().get("behavior") == "deny" and decided().get("interrupt") is True
+      and injected == [] and hourglasses() == [] and posted() == []
+      and s.pane_opt(pane, "@slack_seen") == "800.000040")
+draft[0] = ""
+s.handle(s.linked_panes()[0], "UOWNER", None)
+check("once the input line is empty those words are typed, with the hourglass under them",
+      injected == ["use the other bucket"] and hourglasses() == [HOURGLASS]
+      and s.pane_opt(pane, "@slack_seen") == "800.000050")
+s.typed = real_typed
+run_hook({"hook_event_name": "UserPromptSubmit", "prompt": "[via Slack] use the other bucket"})
+run_hook({"hook_event_name": "Stop", "last_assistant_message": "Used the other bucket."})
 
 for n, (word, want) in enumerate((("y", "allow"), ("NO", "deny"), (" yes ", "allow"),
                                   ("yes.", "typed"), ("yes but only the build folder", "typed"))):
@@ -2138,6 +2185,8 @@ check("what stands on the input line of Claude Code: nothing, or Claude Code's o
       and s.typed_in("old line\n\x1b[39m\u276f\xa0\x1b[2mTry \"fix typecheck errors\"\x1b[0m\n") == ""
       and s.typed_in("\x1b[39m\u276f\xa0half a prompt") == "half a prompt"
       and s.typed_in("\u276f earlier prompt\n\x1b[39m\u276f\xa0\x1b[2mhint\x1b[0m") == ""
+      and s.typed_in("\x1b[38;5;246m\u276f\xa0\x1b[39mtest test test") == "test test test"
+      and s.typed_in("\x1b[39m\u276f\xa0\x1b[2mpayment landed, close it out\x1b[0m") == ""
       and s.typed_in("no input line here") == "")
 real_typed = s.typed
 s.typed = lambda p: "refactor the parser so that"

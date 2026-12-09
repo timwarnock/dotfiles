@@ -211,6 +211,11 @@ Safeguards for text coming from Slack:
   - text is typed only while the pane shows Claude Code's input line. A permission prompt,
     or any other dialog, takes that line's place on the screen, and keys typed then would
     answer the dialog. The screen is looked at before typing and again before the Enter
+  - text is typed only onto an empty input line. While the user's unfinished text stands
+    there, the owner's message waits in Slack until a later round of the watcher finds the
+    line empty (and so does the notice of a shared thread): typed onto that text it would
+    be sent with it, and the reply would not be posted. Nothing is written to the thread
+    meanwhile. Claude Code's own suggestion in dim letters is not typed text: see typed_in()
   - the bot token comes from $SLACK_BOT_TOKEN and is never written to disk; the owner's
     Slack session stays inside the Chrome tab and never reaches this program
 
@@ -646,6 +651,32 @@ def input_shown(pane):
     return r.returncode == 0 and input_line_in(r.stdout)
 
 
+SGR = re.compile(r"\x1b\[[0-9;:]*m")  # a color or style change in a screen captured with colors
+DIM = "\x1b[2m"                        # what Claude Code's own suggestion on the input line starts with
+
+
+def typed_in(screen):
+    """What the user has typed on the input line of a Claude Code screen and not sent, or "".
+    `screen` is captured with its colors. An empty input line is the prompt sign and a
+    blank; Claude Code's own suggestion for a next prompt stands there in dim letters, and
+    that is not typed text (seen 2026-12-07, Claude Code 2.1.337, and 2026-12-09, 2.1.339).
+    Only this function knows how to tell the two apart: when Claude Code draws its input
+    line another way, this is the place to change."""
+    lines = [line for line in screen.splitlines() if SGR.sub("", line).startswith(PROMPT_SIGN)]
+    if not lines:
+        return ""
+    rest = lines[-1].split(PROMPT_SIGN, 1)[1].lstrip("\xa0 ")
+    return "" if rest.startswith(DIM) else SGR.sub("", rest).strip()
+
+
+def typed(pane):
+    """What the user is typing in the pane right now: see typed_in(). While this is not
+    empty the watcher types nothing into the pane, neither the owner's message nor the
+    notice of a shared thread: it would be added to the unfinished text and sent with it."""
+    r = tmux("capture-pane", "-e", "-p", "-t", pane)
+    return typed_in(r.stdout) if r.returncode == 0 else ""
+
+
 def inject(pane, text, prefix=PREFIX):
     """Type text into the pane and submit it, the way the team scripts do. The Enter is
     pressed only while the pane still shows the input line: a prompt that opened while the
@@ -799,6 +830,21 @@ def hourglass_under(pid, channel, thread):
     return mine
 
 
+_waits = {}  # pane id -> ts of the owner's message that waits for an empty input line, as last logged
+
+
+def waits(pid, m):
+    """The owner's message is not typed now: the user's unfinished text stands on the pane's
+    input line (see typed()). Typed onto it, the message would be sent together with that
+    text, and the reply would not be posted: the prompt no longer starts with PREFIX. The
+    caller leaves the message unseen, so the watcher's next round tries again. Nothing is
+    written to the thread; the log says it once per message."""
+    if _waits.get(pid) != m["ts"]:
+        _waits[pid] = m["ts"]
+        log("poll", pid, "message", m["ts"],
+            "waits: unfinished text stands on the pane's input line")
+
+
 def deliver(pid, channel, thread, m, text):
     """Type the owner's message into the pane, with the hourglass under it in the thread."""
     mine = hourglass_under(pid, channel, thread)
@@ -831,7 +877,8 @@ ANSWER_WAIT = 15  # seconds for a denied prompt to leave the screen before the t
 def answer(pid, channel, thread, m, text):
     """Take the owner's message as the answer to the open permission prompt: "yes" or "y"
     allows, "no" or "n" denies and stops the turn, and anything else denies, stops the turn,
-    and is then typed into the pane as the owner's message. Capitals do not matter."""
+    and is then typed into the pane as the owner's message. Capitals do not matter.
+    Returns False when those words still wait to be typed: see waits()."""
     word = text.strip().lower()
     if word in YES:
         hourglass_under(pid, channel, thread)  # the session goes on working
@@ -848,12 +895,15 @@ def answer(pid, channel, thread, m, text):
         end = time.time() + ANSWER_WAIT
         while not input_shown(pid) and time.time() < end:
             time.sleep(0.5)
-        if input_shown(pid):
-            deliver(pid, channel, thread, m, text)
-        else:
+        if not input_shown(pid):
             say(pid, channel, thread, "Not delivered: the prompt did not leave the screen. "
                 "Look at the terminal.")
             log("poll", pid, "the prompt did not leave the screen after the denial")
+        elif typed(pid):
+            return False
+        else:
+            deliver(pid, channel, thread, m, text)
+    return True
 
 
 def handle(pane, owner, me, keep_prefix="."):
@@ -919,12 +969,17 @@ def handle(pane, owner, me, keep_prefix="."):
             elif not input_shown(pid):
                 # A permission prompt or another dialog has the input line's place.
                 if via == "chrome" and ask_open(pid):
-                    answer(pid, channel, thread, m, text)
+                    if not answer(pid, channel, thread, m, text):
+                        waits(pid, m)
+                        return
                 else:
                     say(pid, channel, thread, "Not delivered: that pane shows a prompt or a "
                         "dialog instead of its input line. Answer it in the terminal, then "
                         "send this again.")
                     log("poll", pid, "held message (no input line on the screen)")
+            elif typed(pid):
+                waits(pid, m)
+                return  # not seen yet: this message and the ones after it are tried again
             else:
                 deliver(pid, channel, thread, m, text)
         set_opt(pid, "@slack_seen", m["ts"])
@@ -1478,7 +1533,6 @@ UPLOAD_TEXT_MAX = 3000  # characters of the text that goes with uploaded files
 UPLOAD_SEEN_WAIT = 10   # seconds to wait for Slack to show the message of an upload
 NOTICE_HOLD = 600       # seconds a notice keeps a second one back when its turn never ends
 _asked = []  # not empty while post_shared() sends a reply the owner asked for: see write()
-SGR = re.compile(r"\x1b\[[0-9;:]*m")  # a color or style change in a screen captured with colors
 
 
 def shared(pane):
@@ -1636,24 +1690,6 @@ def may_ask(pane, m, owner):
 
 
 _held = {}  # pane id -> why a notice could not be typed, as last logged
-
-
-def typed_in(screen):
-    """What the user has typed on the input line of a Claude Code screen and not sent, or "".
-    `screen` is captured with its colors. An empty input line is the prompt sign and a
-    blank; Claude Code's own suggestion for a next prompt stands there in dim letters (seen
-    2026-12-07, Claude Code 2.1.337), and that is not typed text."""
-    lines = [line for line in screen.splitlines() if SGR.sub("", line).startswith(PROMPT_SIGN)]
-    if not lines:
-        return ""
-    rest = lines[-1].split(PROMPT_SIGN, 1)[1].lstrip("\xa0 ")
-    return "" if rest.startswith("\x1b[2m") else SGR.sub("", rest).strip()
-
-
-def typed(pane):
-    """What the user is typing in the pane right now: see typed_in()."""
-    r = tmux("capture-pane", "-e", "-p", "-t", pane)
-    return typed_in(r.stdout) if r.returncode == 0 else ""
 
 
 def notice_open(pane):
