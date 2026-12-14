@@ -13,12 +13,17 @@ team skill's scripts/internal/load-env.sh sources ($TEAM_ENV_FILE names another 
   TEAM_SLACK_QUIET           a shared thread: a Slack user id, a blank, and how a message of
                              that user starts that a member is not told of and is not shown
                              (another agent's progress notes), in quotes: 'U0123ABCD > ['
+  TEAM_SLACK_READER          a shared thread: the token of a Slack bot that reads the thread's
+                             channel (xoxb-...). The program never prints it or writes it to
+                             the log. Without it, or where that bot cannot read, a shared
+                             thread is read through the owner's session in the automation Chrome
   TEAM_SLACK_EMOJI_WORKING, TEAM_SLACK_EMOJI_WAITING, TEAM_SLACK_EMOJI_ARCHIVED
                              the status emoji on a thread's top message
 That file is shell: the team's scripts source it. Here its lines are only read, never run,
 so a value is plain text, alone on its line or in single or double quotes.
 
-Working files (the log, the lock files, what the loop guard remembers) are kept in
+Working files (the log, the lock files, what the loop guard remembers, what was read of a
+shared thread, people's names) are kept in
 ~/.claude/slack-sync ($SLACKSYNC_STATE names another folder, for tests). Nothing is written
 into the folder this program is in: that folder is part of a git repository.
 """
@@ -88,6 +93,8 @@ def config():
     for key in ("via", "keep_prefix", "separator"):
         if "TEAM_SLACK_" + key.upper() in env:
             cfg[key] = env["TEAM_SLACK_" + key.upper()]
+    if env.get("TEAM_SLACK_READER", "").strip():
+        cfg["reader"] = env["TEAM_SLACK_READER"].strip()
     quiet = env.get("TEAM_SLACK_QUIET", "").split(None, 1)
     if len(quiet) == 2 and USER_ID.match(quiet[0]):
         cfg["quiet"] = quiet

@@ -116,6 +116,21 @@ agents, and a member follows it. `join` links the pane to it and writes nothing.
   - A post is made as the owner, so Slack moves the owner's read mark onto it: what other
     people wrote before it and the owner had not read would count as read. The watcher puts
     the mark back where it stood before the post: see keep_unread().
+  - Reading. When TEAM_SLACK_READER holds the token of a bot that is in the thread's
+    channel, the thread is read by that bot, not through the owner's session: twice, reads
+    through the owner's session in a busy shared thread were followed by Slack signing the
+    owner out of every session (2026-12-09, 2026-12-14). Where the bot cannot read (not in
+    the channel, no token), the thread is read through the owner's session and the log says
+    so once. Two reads always go through the owner's session, because only it shows the
+    owner's read mark: the one a post or an upload makes first, and the watcher's while a
+    post waits for that mark to be put back. The bot never writes.
+  - Each message is read once. The watcher reads only what came after the newest message
+    it has read, and keeps what it read in threads/<channel>-<ts>.json among the working
+    files; `read` prints from there. People's names are looked up once each, through the
+    owner's session (the bot may not look people up), and kept in names.json; a name Slack
+    does not give shows as "(name not known)", never as a Slack user id. What is kept of a
+    thread starts anew when a pane joins or comes back, and is removed when the pane
+    leaves. An edited message is not read again: an edit keeps the message's ts.
   - One thread, one pane: `join` refuses a thread that another pane carries and says which
     pane, and it refuses a pane that is on a thread already.
   - The link is kept in FILE with the word "shared", and `rejoin` puts a member that comes
@@ -216,12 +231,14 @@ Safeguards for text coming from Slack:
     line empty (and so does the notice of a shared thread): typed onto that text it would
     be sent with it, and the reply would not be posted. Nothing is written to the thread
     meanwhile. Claude Code's own suggestion in dim letters is not typed text: see typed_in()
-  - the bot token comes from $SLACK_BOT_TOKEN and is never written to disk; the owner's
-    Slack session stays inside the Chrome tab and never reaches this program
+  - the bot tokens are never printed, logged or written anywhere by this program:
+    $SLACK_BOT_TOKEN comes from the environment, the reader bot's token from TEAM_SLACK_READER
+    in the team's .env file (in no repository); the owner's Slack session stays inside the
+    Chrome tab and never reaches this program
 
 This folder holds the program only. Its settings are in the team's .env file and its working
-files (the log, the lock files, what the loop guard remembers) in ~/.claude/slack-sync: see
-settings.py.
+files (the log, the lock files, what the loop guard remembers, what was read of a shared
+thread, people's names) in ~/.claude/slack-sync: see settings.py.
 """
 import fcntl
 import hashlib
@@ -265,7 +282,26 @@ config = settings.config
 
 # ---------------------------------------------------------------- slack
 
+READER_METHODS = ("conversations.replies",)  # the reader bot reads, and never writes
+KEPT = ("ts", "user", "bot_id", "subtype", "text", "client_msg_id", "thread_ts", "latest_reply")
+
+
+def slim(m):
+    """What the sync keeps of a message the reader bot read: the fields chrome.py keeps of
+    one read through the owner's session, but never a read mark (it would be the bot's)."""
+    out = {k: m[k] for k in KEPT if m.get(k) is not None}
+    name = (m.get("bot_profile") or {}).get("name") or m.get("username")
+    if name:
+        out["bot_name"] = name
+    if isinstance(m.get("files"), list):
+        out["files"] = [{"name": f.get("name")} for f in m["files"] if isinstance(f, dict)]
+    return out
+
+
 def api(method, params, post=False, via="bot"):
+    """One Slack call. `via`: "chrome", as the owner through the automation Chrome; "bot",
+    the bot of $SLACK_BOT_TOKEN; "reader", the bot whose token is TEAM_SLACK_READER in the
+    team's .env file, for reading a shared thread only."""
     if settings.stopped():  # the owner's off switch: nothing is read or sent
         return {"ok": False, "error": settings.SWITCHED_OFF}
     if via == "chrome":
@@ -273,9 +309,16 @@ def api(method, params, post=False, via="bot"):
         if not owner:  # whose session it has to be is not known: use nobody's
             return {"ok": False, "error": settings.no_owner()}
         return chrome.api(method, params, owner=owner)
-    token = os.environ.get("SLACK_BOT_TOKEN")
-    if not token:
-        return {"ok": False, "error": "no SLACK_BOT_TOKEN in environment"}
+    if via == "reader":
+        if method not in READER_METHODS:
+            return {"ok": False, "error": "the reader bot only reads: %s is not allowed" % method}
+        token = config().get("reader")
+        if not token:
+            return {"ok": False, "error": "no reader token (TEAM_SLACK_READER is not set)"}
+    else:
+        token = os.environ.get("SLACK_BOT_TOKEN")
+        if not token:
+            return {"ok": False, "error": "no SLACK_BOT_TOKEN in environment"}
     url = "https://slack.com/api/" + method
     headers = {"Authorization": "Bearer " + token}
     data = None
@@ -288,7 +331,10 @@ def api(method, params, post=False, via="bot"):
         try:
             req = urllib.request.Request(url, data=data, headers=headers)
             with urllib.request.urlopen(req, timeout=15) as r:
-                return json.load(r)
+                d = json.load(r)
+            if via == "reader" and isinstance(d.get("messages"), list):
+                d["messages"] = [slim(m) for m in d["messages"] if isinstance(m, dict)]
+            return d
         except urllib.error.HTTPError as e:
             if e.code == 429:
                 time.sleep(int(e.headers.get("Retry-After", "5")))
@@ -836,9 +882,8 @@ _waits = {}  # pane id -> ts of the owner's message that waits for an empty inpu
 def waits(pid, m):
     """The owner's message is not typed now: the user's unfinished text stands on the pane's
     input line (see typed()). Typed onto it, the message would be sent together with that
-    text, and the reply would not be posted: the prompt no longer starts with PREFIX. The
-    caller leaves the message unseen, so the watcher's next round tries again. Nothing is
-    written to the thread; the log says it once per message."""
+    text. The caller leaves the message unseen, so the watcher's next round tries again.
+    Nothing is written to the thread; the log says it once per message."""
     if _waits.get(pid) != m["ts"]:
         _waits[pid] = m["ts"]
         log("poll", pid, "message", m["ts"],
@@ -1510,7 +1555,9 @@ def hook():
         if event == "UserPromptSubmit":  # the most recent prompt decides whether to post
             set_opt(pane, "@slack_turn", "1")
             prompt = (d.get("prompt") or "").lstrip()
-            if prompt.startswith(PREFIX.strip()):
+            # Anywhere, not only at the start: Claude Code can wrap a pasted message in an
+            # envelope such as <pasted_content id="..."> (seen on 2.1.340).
+            if PREFIX.strip() in prompt:
                 set_opt(pane, "@slack_reply", "1")
             elif from_slack and typed_in_terminal(prompt):
                 unset_opt(pane, "@slack_reply")
@@ -1638,7 +1685,7 @@ def join(pane, link, keep=None):
               "belong to the owner (TEAM_SLACK_OWNER): sign in there as the owner. Then ask again.")
         return 1
     channel, thread = target
-    d = api("conversations.replies", {"channel": channel, "ts": thread, "limit": 1}, via="chrome")
+    d = replies({"channel": channel, "ts": thread, "limit": 1})
     if not d.get("ok"):
         print("could not join the thread: Slack does not show it (%s)" % d.get("error"))
         return 1
@@ -1708,6 +1755,86 @@ def notice_open(pane):
         return False
 
 
+_reader_said = set()  # (channel, error) the log has told of the reader bot
+
+
+def replies(params, session=False):
+    """Read a shared thread (conversations.replies with `params`) through the reader bot
+    when TEAM_SLACK_READER holds a bot's token, and through the owner's session where it cannot. A
+    member's reads through the owner's session were followed twice by Slack signing the
+    owner out of every session (2026-12-09, 2026-12-14). `session`: through the owner's
+    session in any case."""
+    if not session and config().get("reader"):
+        d = api("conversations.replies", params, via="reader")
+        if d.get("ok"):
+            return d
+        said = (params.get("channel"), d.get("error"))
+        if said not in _reader_said:
+            _reader_said.add(said)
+            log("the reader bot could not read", params.get("channel"), "(%s): read through "
+                "the owner's session" % d.get("error"))
+    return api("conversations.replies", params, via="chrome")
+
+
+def store_path(channel, thread):
+    """Where what was read of a shared thread is kept, among the working files; None for a
+    channel or ts of another shape."""
+    if not (re.fullmatch(r"[A-Z0-9]+", channel or "") and re.fullmatch(r"\d+\.\d+", thread or "")):
+        return None
+    folder = settings.state_file("threads")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    return os.path.join(folder, "%s-%s.json" % (channel, thread))
+
+
+def kept_thread(channel, thread):
+    """What was read of a shared thread: (since, {ts: message}). Every message of the thread
+    from the ts `since` on, up to the newest one read, is in it. (None, {}) when nothing is
+    kept."""
+    path = store_path(channel, thread)
+    try:
+        with open(path) as f:
+            d = json.load(f)
+        ts_key(d["since"])
+        return d["since"], {m["ts"]: m for m in d["messages"]}
+    except (OSError, TypeError, ValueError, KeyError, AttributeError):
+        return None, {}
+
+
+def keep_thread(channel, thread, msgs, since, fresh=False):
+    """Add messages just read to what is kept of a shared thread, and return all that is
+    kept, {ts: message}. `since`: the read had every message from that ts on. `fresh`: what
+    was kept before is dropped (a pane that joins or comes back starts anew). A message
+    read again replaces the one kept."""
+    path = store_path(channel, thread)
+    got = {m["ts"]: m for m in msgs if isinstance(m, dict) and m.get("ts")}
+    if not path:
+        return got
+    try:
+        with open(path + ".lock", "a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            old_since, kept = (None, {}) if fresh else kept_thread(channel, thread)
+            if old_since is not None and ts_key(old_since) < ts_key(since):
+                since = old_since
+            kept.update(got)
+            with open(path + ".tmp", "w") as f:
+                json.dump({"since": since, "messages": sorted(kept.values(),
+                                                              key=lambda m: ts_key(m["ts"]))}, f)
+            os.replace(path + ".tmp", path)
+            return kept
+    except OSError:
+        return dict(kept_thread(channel, thread)[1], **got)
+
+
+def forget_thread(channel, thread):
+    """Remove what was kept of a shared thread."""
+    path = store_path(channel, thread)
+    for name in (path, path and path + ".lock"):
+        try:
+            os.remove(name)
+        except (OSError, TypeError):
+            pass
+
+
 def follow(pane, owner):
     """One round of the watcher for a pane on a shared thread. Nothing is written to the
     thread, and none of its text is typed into the pane: only a notice that says how many
@@ -1716,14 +1843,23 @@ def follow(pane, owner):
     and the next notice counts them. A notice also waits while the user is typing."""
     pid, channel, thread = pane["pane_id"], pane["@slack_channel"], pane["@slack_thread"]
     seen = pane["@slack_seen"] or thread
-    d = api("conversations.replies",
-            {"channel": channel, "ts": thread, "oldest": seen, "limit": 200}, via="chrome")
+    # Read only what came after the newest message already read: a message that waits for
+    # its notice is kept, not read again. Without what is kept, read from where the watcher
+    # stands.
+    since, kept = kept_thread(channel, thread)
+    start = (seen if since is None or ts_key(since) > ts_key(seen)
+             else max([since] + list(kept), key=ts_key))
+    # Only the owner's session shows the owner's read mark, which a post waiting in
+    # @slack_unread needs: see show_unread().
+    d = replies({"channel": channel, "ts": thread, "oldest": start, "limit": 200},
+                session=bool(pane.get("@slack_unread")))
     if not d.get("ok"):
         note_error(pid, d.get("error"))
         return
     if _poll_error.pop(pid, None):
         log("poll", pid, "the thread can be read again")
-    new = sorted((m for m in d.get("messages", [])
+    kept = keep_thread(channel, thread, d.get("messages", []), start)
+    new = sorted((m for m in kept.values()
                   if m.get("ts") != thread and ts_key(m["ts"]) > ts_key(seen)),
                  key=lambda m: ts_key(m["ts"]))
     show_unread(pane, next((m for m in d.get("messages", []) if m.get("ts") == thread), None),
@@ -1763,9 +1899,11 @@ def follow(pane, owner):
     log("poll", pid, "told the pane of", len(waking), "new messages in its shared thread")
 
 
-def thread_messages(channel, thread, oldest=None, latest=None):
+def thread_messages(channel, thread, oldest=None, latest=None, session=False):
     """(the thread's messages, oldest first, with its first message; None) or (None, Slack's
-    error). `oldest`: only that message and later ones; `latest`: only up to that one."""
+    error). `oldest`: only that message and later ones; `latest`: only up to that one.
+    `session`: read through the owner's session, which alone shows the owner's read mark;
+    otherwise through the reader bot where it can, see replies()."""
     out, cursor = [], None
     while True:
         params = {"channel": channel, "ts": thread, "limit": 200}
@@ -1777,7 +1915,7 @@ def thread_messages(channel, thread, oldest=None, latest=None):
             params["inclusive"] = "true"
         if cursor:
             params["cursor"] = cursor
-        d = api("conversations.replies", params, via="chrome")
+        d = replies(params, session=session)
         if not d.get("ok"):
             return None, d.get("error")
         out += d.get("messages", [])
@@ -1791,9 +1929,40 @@ def thread_messages(channel, thread, oldest=None, latest=None):
             return msgs, None
 
 
+NOT_KNOWN = "(name not known)"  # a name Slack does not give: never the Slack user id
+
+
+def remembered_names():
+    """The names looked up so far, {Slack user id: name}, from names.json among the working
+    files."""
+    try:
+        with open(settings.state_file("names.json")) as f:
+            d = json.load(f)
+        return {k: v for k, v in d.items() if isinstance(k, str) and isinstance(v, str) and v}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def remember_name(uid, name):
+    path = settings.state_file("names.json")
+    try:
+        with open(path + ".lock", "a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            known = remembered_names()
+            known[uid] = name
+            with open(path + ".tmp", "w") as f:
+                json.dump(known, f, sort_keys=True)
+            os.replace(path + ".tmp", path)
+    except OSError:
+        pass  # looked up again by a later run
+
+
 def name_of(uid, names):
-    """A Slack user's name for the read command, or the id when Slack does not tell.
-    `names` remembers the answers for the run."""
+    """A Slack user's name for the read command. Each person is looked up once, lazily
+    (users.info, through the owner's session: the reader bot may not look people up), and
+    remembered in names.json. `names` starts as remembered_names() and holds this run's
+    answers. A name Slack does not give shows as NOT_KNOWN and is looked up again by a later
+    run."""
     if uid not in names:
         d = api("users.info", {"user": uid}, via="chrome")
         user = d.get("user") or {}
@@ -1801,7 +1970,9 @@ def name_of(uid, names):
         name = (profile.get("display_name") or user.get("real_name") or profile.get("real_name")
                 or user.get("name") or "") if d.get("ok") else ""
         names[uid] = re.sub(r"\s+", " ", sanitize(str(name))).strip()[:40]
-    return names[uid] or uid
+        if names[uid]:
+            remember_name(uid, names[uid])
+    return names[uid] or NOT_KNOWN
 
 
 def shown_text(m, names):
@@ -1845,14 +2016,20 @@ def read(pane, everything=False):
         print(problem)
         return 1
     since = pane_opt(pane, "@slack_read") or thread
-    msgs, error = thread_messages(channel, thread, None if everything else since)
-    if msgs is None:
-        print("could not read the thread: %s" % error)
-        return 1
+    start = thread if everything else since
+    kept_since, kept = kept_thread(channel, thread)
+    if kept_since is None or ts_key(kept_since) > ts_key(start):
+        # Not read yet from there: read it now, through the reader bot where it can.
+        msgs, error = thread_messages(channel, thread, None if everything else since)
+        if msgs is None:
+            print("could not read the thread: %s" % error)
+            return 1
+        kept = keep_thread(channel, thread, msgs, start)
+    msgs = sorted(kept.values(), key=lambda m: ts_key(m["ts"]))
     if not everything:
         msgs = [m for m in msgs if m["ts"] != thread and ts_key(m["ts"]) > ts_key(since)]
     show = [m for m in msgs if not quiet(m)]
-    name, names = persona_name(pane), {}
+    name, names = persona_name(pane), remembered_names()
     if not show:
         print("nothing new in the shared Slack thread since your last read")
     else:
@@ -1890,13 +2067,13 @@ def asked(pane, channel, thread, owner, args):
     usage = ("refused: say what the user's ask was: --terminal (asked in the terminal) or "
              "--ask TS (asked in the thread, in the message with that ts)")
     if args[:1] == ["--terminal"]:
-        msgs, error = thread_messages(channel, thread, latest=thread)
+        msgs, error = thread_messages(channel, thread, latest=thread, session=True)
         if msgs is None:
             return "could not read the thread: %s" % error, [], None
         return None, args[1:], next((m for m in msgs if m["ts"] == thread), None)
     if args[:1] != ["--ask"] or len(args) < 2 or not re.fullmatch(r"\d+\.\d+", args[1]):
         return usage, [], None
-    msgs, error = thread_messages(channel, thread, oldest=args[1], latest=args[1])
+    msgs, error = thread_messages(channel, thread, oldest=args[1], latest=args[1], session=True)
     if msgs is None:
         return "could not read the thread: %s" % error, [], None
     m = next((m for m in msgs if m["ts"] == args[1]), None)
@@ -2050,7 +2227,8 @@ def attach(pane, channel, thread, via, joined=False):
         return NO_TOPIC
     if via not in ("chrome", "bot") or (joined and via != "chrome"):
         return "the route must be \"chrome\" or \"bot\", and \"chrome\" for a shared thread"
-    d = api("conversations.replies", {"channel": channel, "ts": thread, "limit": 200}, via=via)
+    params = {"channel": channel, "ts": thread, "limit": 200}
+    d = replies(params) if joined else api("conversations.replies", params, via=via)
     if not d.get("ok"):
         return "cannot read thread: %s" % d.get("error")
     msgs = d.get("messages", [])
@@ -2064,6 +2242,7 @@ def attach(pane, channel, thread, via, joined=False):
     set_opt(pane, "@slack_thread", thread)
     set_opt(pane, "@slack_seen", latest)
     if joined:
+        keep_thread(channel, thread, msgs, latest, fresh=True)
         set_opt(pane, "@slack_shared", "1")
         set_opt(pane, "@slack_read", latest)
         set_opt(pane, "@slack_topic", topic)
@@ -2168,6 +2347,8 @@ def unlink(pane, moved=False):
             os.remove(sent_file(pane_opt(pane, "@slack_thread")))
         except OSError:
             pass
+        if shared(pane):
+            forget_thread(*here)
         if kept and (read_link(kept) or ())[:2] == here:  # not a file of another thread
             try:
                 os.remove(kept)
