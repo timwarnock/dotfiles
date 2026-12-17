@@ -2,10 +2,17 @@
 """The Chrome route of the Slack sync: call the Slack API as the user, through the Slack tab
 of the "automation Chrome".
 
-The automation Chrome is a Google Chrome with its own profile (~/cdp-chrome-profile) and a
-DevTools port on 127.0.0.1:9222. The user signs in to Slack in it once; the profile remembers
-the session. A call runs as JavaScript inside the Slack tab, with the page's own session:
-the session token never leaves the page, and this program only gets Slack's answer back.
+The automation Chrome is Google Chrome Beta (in /Applications) with its own profile
+(~/cdp-chrome-beta-profile) and a DevTools port on 127.0.0.1:9222. The user signs in to Slack in
+it once; the profile remembers the session. Chrome Beta is an application apart from the user's
+own Google Chrome: an update of Chrome and its relaunch leave it alone, and the Dock icon of
+Chrome and links opened from other applications go to the user's Chrome. Google's updater keeps
+Chrome Beta current, and Google's signature lets it read the Keychain item "Chrome Safe
+Storage" without asking (Chrome for Testing was tried 2026-12-16: it is not signed by Google,
+so macOS asked for the Keychain after each update).
+
+A call runs as JavaScript inside the Slack tab, with the page's own session: the session token
+never leaves the page, and this program only gets Slack's answer back.
 
 Run this file by itself to make sure a signed-in Slack tab exists, or to learn what is missing:
     python3 chrome.py
@@ -17,8 +24,8 @@ That runs establish_auth(), which does these steps in order:
   4. A tab on a sign-in page is left alone: the user may be signing in there.
   5. Only when no Slack tab is left: open a new one. The user signs in there by hand.
 
-The Dock icon (macOS). The automation Chrome is the same application as the user's own
-Chrome, so the Dock shows two icons that look alike. dock_icon() sends the automation Chrome
+The Dock icon (macOS). Chrome Beta's icon looks like the icon of the user's own Chrome.
+dock_icon() sends the automation Chrome
 a picture of its own to show there: the file DOCK_ICON, in the team skill's
 references/assets folder. The picture holds until that Chrome quits. So it is sent to a
 Chrome that establish_auth() has just started, whenever this file is run by hand, and by the
@@ -50,7 +57,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import settings  # noqa: E402  (where the settings and the working files are)
 
 BASE = os.environ.get("CDP_BASE", "http://127.0.0.1:9222")
-PROFILE = os.environ.get("CDP_PROFILE", os.path.expanduser("~/cdp-chrome-profile"))
+PROFILE = os.environ.get("CDP_PROFILE", os.path.expanduser("~/cdp-chrome-beta-profile"))
+CHROME = "Google Chrome Beta"  # the application the automation Chrome runs as
 APP = "https://app.slack.com/client"
 WAIT = 20          # seconds to wait for a newly opened Slack tab to load
 START_WAIT = 15    # seconds to wait for a newly started Chrome to answer
@@ -229,7 +237,7 @@ class Browser:
         u = urlparse(BASE)
         if u.hostname not in ("127.0.0.1", "localhost"):
             return False
-        subprocess.run(["open", "-gna", "Google Chrome", "--args",
+        subprocess.run(["open", "-gna", CHROME, "--args",
                         "--remote-debugging-port=%d" % (u.port or 9222),
                         "--remote-allow-origins=*", "--user-data-dir=" + PROFILE,
                         "--no-first-run"], capture_output=True)

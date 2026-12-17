@@ -1641,8 +1641,8 @@ b = fresh([{"id": "t1", "url": SLACK}], limited=1)
 d = c.api("chat.update", {"channel": "D1", "ts": "1.0", "text": "x"}, "UOWNER", b)
 check("a call that Slack rate-limits is tried again", d["ok"] and len(b.ran) == 2)
 
-# The automation Chrome is the same application as the user's own Chrome, so both show the
-# same icon in the Dock. The sync sends its Chrome a picture of its own to show there.
+# Chrome Beta's icon looks like the icon of the user's own Chrome. The sync sends its Chrome a
+# picture of its own to show in the Dock.
 c.dock_icon = real_dock_icon
 real_icon_file = c.DOCK_ICON
 check("the picture for the Dock is a PNG file in the team skill's references/assets folder",
@@ -1677,6 +1677,23 @@ check("without the picture file nothing is sent and nothing is wrong",
       tab and b.docked == [] and lines_logged("Dock icon") == before)
 c.DOCK_ICON = real_icon_file
 c.dock_icon = lambda *a, **k: dock_asks.append(1) or True
+
+# The automation Chrome is Google Chrome Beta, an application apart from the user's own Chrome:
+# a Chrome update and its relaunch leave it alone, and the Dock icon of Chrome stays the user's.
+ran = []
+real_run, real_up = c.subprocess.run, c.Browser.up
+c.subprocess.run = lambda cmd, **k: ran.append(cmd)
+c.Browser.up = lambda self, timeout=2: bool(ran)
+started = c.Browser().start()
+c.subprocess.run, c.Browser.up = real_run, real_up
+check("the sync starts Google Chrome Beta, as a new instance in the background, with the "
+      "DevTools port and the automation profile",
+      started and len(ran) == 1 and ran[0][:4] == ["open", "-gna", "Google Chrome Beta", "--args"]
+      and "--remote-debugging-port=9222" in ran[0]
+      and "--user-data-dir=" + c.PROFILE in ran[0])
+check("the automation profile is ~/cdp-chrome-beta-profile unless CDP_PROFILE names another",
+      "CDP_PROFILE" in os.environ
+      or c.PROFILE == os.path.expanduser("~/cdp-chrome-beta-profile"))
 
 check("values are sent to Slack as text", [c.form_value(v) for v in (200, True, "a", {"k": 1})]
       == ["200", "true", "a", '{"k": 1}'])
